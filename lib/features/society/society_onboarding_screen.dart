@@ -1,0 +1,373 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/theme/app_theme.dart';
+import '../../domain/models/domain_enums.dart';
+import '../providers/app_providers.dart';
+
+/// Society onboarding & Resident House Verification application screen.
+/// Supports:
+/// 1. Residents choosing a society or entering an invite code, submitting
+///    house details (house no, block/sector, street, address, owner/tenant),
+///    with configurable Testing Mode "Skip CNIC for Testing".
+/// 2. Super Admin only: creating a new housing society. Society Admin and
+///    Environmental Officer accounts are provisioned by the Super Admin, so
+///    residents and buyers cannot self-promote by creating a society.
+class SocietyOnboardingScreen extends ConsumerStatefulWidget {
+  const SocietyOnboardingScreen({super.key});
+
+  @override
+  ConsumerState<SocietyOnboardingScreen> createState() =>
+      _SocietyOnboardingScreenState();
+}
+
+class _SocietyOnboardingScreenState
+    extends ConsumerState<SocietyOnboardingScreen> {
+  final _inviteController = TextEditingController();
+  final _houseNoController = TextEditingController();
+  final _blockController = TextEditingController();
+  final _streetController = TextEditingController();
+  final _addressController = TextEditingController();
+  final _cnicNoteController = TextEditingController();
+
+  final _nameController = TextEditingController();
+  final _cityController = TextEditingController();
+  final _countryController = TextEditingController(text: 'Pakistan');
+
+  PropertyOwnershipStatus _ownership = PropertyOwnershipStatus.owner;
+  bool _skipCnicForTesting = true;
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _inviteController.dispose();
+    _houseNoController.dispose();
+    _blockController.dispose();
+    _streetController.dispose();
+    _addressController.dispose();
+    _cnicNoteController.dispose();
+    _nameController.dispose();
+    _cityController.dispose();
+    _countryController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _joinAndApplyHouse({String? presetInviteCode}) async {
+    final code = (presetInviteCode ?? _inviteController.text).trim();
+    if (code.isEmpty) {
+      setState(() => _error = 'Please enter or pick a housing society invite code.');
+      return;
+    }
+
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+
+    final joined =
+        await ref.read(sessionProvider.notifier).joinSocietyByCode(code);
+    if (!joined) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = 'No society found with invite code "$code".';
+        });
+      }
+      return;
+    }
+
+    final session = ref.read(sessionProvider).value;
+    final user = session?.user;
+    final society = session?.society;
+
+    // If Resident provided house registration details, submit a pending verification request.
+    if (user != null &&
+        society != null &&
+        session!.role == UserRole.resident &&
+        _houseNoController.text.trim().isNotEmpty) {
+      await ref.read(repositoryProvider).createHouse(
+            societyId: society.id,
+            houseNo: _houseNoController.text.trim(),
+            block: _blockController.text.trim(),
+            streetNo: _streetController.text.trim(),
+            propertyAddress: _addressController.text.trim(),
+            ownerName: user.name,
+            ownershipStatus: _ownership,
+            verificationStatus: HouseVerificationStatus.pending,
+            testingIdentitySkipped: _skipCnicForTesting,
+            userId: user.id,
+          );
+      if (_skipCnicForTesting) {
+        await ref.read(repositoryProvider).upsertUser(
+              id: user.id,
+              name: user.name,
+              emailOrPhone: user.emailOrPhone,
+              role: UserRole.resident,
+              societyId: society.id,
+              testingIdentityUnverified: true,
+            );
+      }
+      ref.read(refreshCounterProvider.notifier).bump();
+    }
+
+    if (mounted) setState(() => _busy = false);
+  }
+
+  Future<void> _createSociety() async {
+    if (_nameController.text.trim().isEmpty ||
+        _cityController.text.trim().isEmpty) {
+      setState(() => _error = 'Enter both society name and city.');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    await ref.read(sessionProvider.notifier).createSociety(
+          name: _nameController.text.trim(),
+          city: _cityController.text.trim(),
+          country: _countryController.text.trim().isEmpty
+              ? 'Pakistan'
+              : _countryController.text.trim(),
+        );
+    if (mounted) setState(() => _busy = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final session = ref.watch(sessionProvider).value;
+    final societiesAsync = ref.watch(allSocietiesProvider);
+    final isResident = session?.role == UserRole.resident;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Join or Create Society'),
+        actions: [
+          IconButton(
+            tooltip: 'Sign out',
+            icon: const Icon(Icons.logout),
+            onPressed: () => ref.read(sessionProvider.notifier).signOut(),
+          ),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          if (_error != null)
+            Card(
+              color: Colors.red.shade50,
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Text(
+                  _error!,
+                  style: TextStyle(color: Colors.red.shade900),
+                ),
+              ),
+            ),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    isResident
+                        ? 'Resident Society & House Application'
+                        : 'Join with Invite Code',
+                    style: Theme.of(context)
+                        .textTheme
+                        .titleMedium
+                        ?.copyWith(fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Enter your society invite code or select an approved society below.',
+                  ),
+                  const SizedBox(height: 10),
+                  societiesAsync.when(
+                    loading: () => const SizedBox.shrink(),
+                    error: (_, _) => const SizedBox.shrink(),
+                    data: (socs) => socs.isEmpty
+                        ? const SizedBox.shrink()
+                        : Wrap(
+                            spacing: 8,
+                            runSpacing: 6,
+                            children: socs
+                                .map(
+                                  (s) => ActionChip(
+                                    avatar: const Icon(Icons.location_city,
+                                        size: 16),
+                                    label: Text('${s.name} (${s.inviteCode})'),
+                                    onPressed: () {
+                                      setState(() {
+                                        _inviteController.text = s.inviteCode;
+                                      });
+                                    },
+                                  ),
+                                )
+                                .toList(),
+                          ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _inviteController,
+                    textCapitalization: TextCapitalization.characters,
+                    decoration: const InputDecoration(
+                      labelText: 'Invite Code *',
+                      hintText: 'e.g. GREEN-LHR1',
+                      prefixIcon: Icon(Icons.vpn_key_outlined),
+                    ),
+                  ),
+                  if (isResident) ...[
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _houseNoController,
+                            decoration: const InputDecoration(
+                              labelText: 'House No (e.g. 14-B)',
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: _blockController,
+                            decoration: const InputDecoration(
+                              labelText: 'Block / Sector',
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _streetController,
+                            decoration: const InputDecoration(
+                              labelText: 'Street No',
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child:
+                              DropdownButtonFormField<PropertyOwnershipStatus>(
+                            initialValue: _ownership,
+                            decoration:
+                                const InputDecoration(labelText: 'Ownership'),
+                            items: PropertyOwnershipStatus.values
+                                .map((o) => DropdownMenuItem(
+                                    value: o, child: Text(o.label)))
+                                .toList(),
+                            onChanged: (v) =>
+                                setState(() => _ownership = v ?? _ownership),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: _addressController,
+                      decoration: const InputDecoration(
+                        labelText: 'Full Property Address',
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Skip CNIC for Testing'),
+                      subtitle: Text(
+                        _skipCnicForTesting
+                            ? 'Account will be marked "Testing / Identity Not Verified".'
+                            : 'Attach optional property ownership proof URL below.',
+                      ),
+                      value: _skipCnicForTesting,
+                      onChanged: (v) =>
+                          setState(() => _skipCnicForTesting = v),
+                    ),
+                    if (!_skipCnicForTesting)
+                      TextField(
+                        controller: _cnicNoteController,
+                        decoration: const InputDecoration(
+                          labelText: 'Proof Document / Reference URL',
+                        ),
+                      ),
+                  ],
+                  const SizedBox(height: 12),
+                  ElevatedButton(
+                    onPressed: _busy ? null : () => _joinAndApplyHouse(),
+                    child: Text(
+                      isResident
+                          ? 'Submit House Application for Verification'
+                          : 'Join Society',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (session?.role == UserRole.superAdmin) ...[
+            const SizedBox(height: 12),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(Icons.apartment,
+                            color: AppTheme.forestPrimary),
+                        const SizedBox(width: 8),
+                        Text(
+                          'Create a New Society',
+                          style: Theme.of(context)
+                              .textTheme
+                              .titleMedium
+                              ?.copyWith(fontWeight: FontWeight.bold),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _nameController,
+                      decoration: const InputDecoration(
+                        labelText: 'Society Name',
+                        hintText: 'e.g. Gulberg Greens Cooperative',
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _cityController,
+                      decoration: const InputDecoration(
+                        labelText: 'City',
+                        hintText: 'e.g. Islamabad',
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _countryController,
+                      decoration: const InputDecoration(
+                        labelText: 'Country',
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    FilledButton(
+                      onPressed: _busy ? null : _createSociety,
+                      child: const Text('Create Society'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}

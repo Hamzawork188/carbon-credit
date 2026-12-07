@@ -1,0 +1,479 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../core/localization/app_localizations.dart';
+import '../../core/theme/app_theme.dart';
+import '../../core/utils/formatters.dart';
+import '../../data/repositories/carbon_repository_workflows.dart';
+import '../../domain/models/domain_enums.dart';
+import '../../domain/models/tree_summary.dart';
+import '../providers/app_providers.dart';
+import '../widgets/carbon_cards.dart';
+
+/// Home screen showing My Houses, Society Total card, and quick actions (Section 12).
+class HomeScreen extends ConsumerWidget {
+  const HomeScreen({super.key});
+
+  Future<void> _showAddHouseDialog(BuildContext context, WidgetRef ref) async {
+    final session = ref.read(sessionProvider).value;
+    final user = session?.user;
+    final society = session?.society;
+    if (user == null || society == null) return;
+
+    final houseNoCtrl = TextEditingController();
+    final blockCtrl = TextEditingController();
+    final streetCtrl = TextEditingController();
+    final addressCtrl = TextEditingController();
+    final ownerCtrl = TextEditingController(text: user.name);
+    var ownership = PropertyOwnershipStatus.owner;
+    var skipCnicForTesting = true;
+    final isResident = session!.role == UserRole.resident;
+
+    try {
+      final created = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setLocal) => AlertDialog(
+            title: Text(
+              isResident ? 'Submit House Registration' : 'Add Approved House',
+            ),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                    controller: houseNoCtrl,
+                    decoration:
+                        const InputDecoration(labelText: 'House Number *'),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: blockCtrl,
+                          decoration:
+                              const InputDecoration(labelText: 'Block / Sector'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: streetCtrl,
+                          decoration:
+                              const InputDecoration(labelText: 'Street No'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: addressCtrl,
+                    decoration:
+                        const InputDecoration(labelText: 'Property Address'),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: ownerCtrl,
+                    decoration:
+                        const InputDecoration(labelText: 'Owner Name *'),
+                  ),
+                  const SizedBox(height: 8),
+                  DropdownButtonFormField<PropertyOwnershipStatus>(
+                    initialValue: ownership,
+                    decoration: const InputDecoration(
+                        labelText: 'Occupancy (Owner/Tenant)'),
+                    items: PropertyOwnershipStatus.values
+                        .map((o) =>
+                            DropdownMenuItem(value: o, child: Text(o.label)))
+                        .toList(),
+                    onChanged: (v) =>
+                        setLocal(() => ownership = v ?? ownership),
+                  ),
+                  if (isResident)
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Skip CNIC for Testing'),
+                      subtitle: const Text('Testing / Identity Not Verified'),
+                      value: skipCnicForTesting,
+                      onChanged: (v) =>
+                          setLocal(() => skipCnicForTesting = v),
+                    ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel'),
+              ),
+              ElevatedButton(
+                onPressed: () async {
+                  if (houseNoCtrl.text.trim().isEmpty ||
+                      ownerCtrl.text.trim().isEmpty) {
+                    return;
+                  }
+                  await ref.read(repositoryProvider).createHouse(
+                        societyId: society.id,
+                        houseNo: houseNoCtrl.text,
+                        block: blockCtrl.text,
+                        streetNo: streetCtrl.text,
+                        propertyAddress: addressCtrl.text,
+                        ownerName: ownerCtrl.text,
+                        ownershipStatus: ownership,
+                        verificationStatus: isResident
+                            ? HouseVerificationStatus.pending
+                            : HouseVerificationStatus.approved,
+                        testingIdentitySkipped:
+                            isResident && skipCnicForTesting,
+                        userId: user.id,
+                      );
+                  if (ctx.mounted) Navigator.pop(ctx, true);
+                },
+                child: Text(isResident ? 'Submit for Verification' : 'Save'),
+              ),
+            ],
+          ),
+        ),
+      );
+
+      if (created == true) {
+        ref.read(refreshCounterProvider.notifier).bump();
+      }
+    } finally {
+      houseNoCtrl.dispose();
+      blockCtrl.dispose();
+      streetCtrl.dispose();
+      addressCtrl.dispose();
+      ownerCtrl.dispose();
+    }
+  }
+
+  Future<void> _resubmitHouseDialog(
+    BuildContext context,
+    WidgetRef ref,
+    HouseSummary house,
+  ) async {
+    final user = ref.read(sessionProvider).value?.user;
+    if (user == null) return;
+    final houseNoCtrl = TextEditingController(text: house.houseNo);
+    final blockCtrl = TextEditingController(text: house.block);
+    final streetCtrl = TextEditingController(text: house.streetNo);
+    final addrCtrl = TextEditingController(text: house.propertyAddress);
+    var ownership = house.ownershipStatus;
+    var skipCnic = house.testingIdentitySkipped;
+
+    try {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setLocal) => AlertDialog(
+            title: const Text('Resubmit House Registration'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (house.rejectionReason != null &&
+                      house.rejectionReason!.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Text(
+                        'Admin Reason: ${house.rejectionReason}',
+                        style: TextStyle(color: Colors.red.shade700),
+                      ),
+                    ),
+                  TextField(
+                    controller: houseNoCtrl,
+                    decoration: const InputDecoration(labelText: 'House No *'),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: blockCtrl,
+                    decoration:
+                        const InputDecoration(labelText: 'Block / Sector'),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: streetCtrl,
+                    decoration: const InputDecoration(labelText: 'Street No'),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: addrCtrl,
+                    decoration:
+                        const InputDecoration(labelText: 'Property Address'),
+                  ),
+                  const SizedBox(height: 8),
+                  DropdownButtonFormField<PropertyOwnershipStatus>(
+                    initialValue: ownership,
+                    decoration: const InputDecoration(labelText: 'Ownership'),
+                    items: PropertyOwnershipStatus.values
+                        .map((o) =>
+                            DropdownMenuItem(value: o, child: Text(o.label)))
+                        .toList(),
+                    onChanged: (v) =>
+                        setLocal(() => ownership = v ?? ownership),
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Skip CNIC for Testing'),
+                    value: skipCnic,
+                    onChanged: (v) => setLocal(() => skipCnic = v),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Cancel')),
+              FilledButton(
+                onPressed: () async {
+                  await ref
+                      .read(repositoryProvider)
+                      .resubmitHouseVerification(
+                        houseId: house.houseId,
+                        houseNo: houseNoCtrl.text,
+                        block: blockCtrl.text,
+                        streetNo: streetCtrl.text,
+                        propertyAddress: addrCtrl.text,
+                        ownershipStatus: ownership,
+                        testingIdentitySkipped: skipCnic,
+                        residentId: user.id,
+                      );
+                  ref.read(refreshCounterProvider.notifier).bump();
+                  if (ctx.mounted) Navigator.pop(ctx);
+                },
+                child: const Text('Resubmit'),
+              ),
+            ],
+          ),
+        ),
+      );
+    } finally {
+      houseNoCtrl.dispose();
+      blockCtrl.dispose();
+      streetCtrl.dispose();
+      addrCtrl.dispose();
+    }
+  }
+
+  Future<void> _syncNow(BuildContext context, WidgetRef ref) async {
+    final session = ref.read(sessionProvider).value;
+    final report = await ref
+        .read(syncServiceProvider)
+        .syncAll(societyId: session?.society?.id);
+    ref.read(refreshCounterProvider.notifier).bump();
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(report.message ?? 'Sync finished.')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = AppLocalizations.of(context);
+    final sessionAsync = ref.watch(sessionProvider);
+    final housesAsync = ref.watch(myHousesProvider);
+    final societyAsync = ref.watch(societySummaryProvider);
+    final unsyncedAsync = ref.watch(unsyncedCountProvider);
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(l10n.t('appTitle')),
+        actions: [
+          unsyncedAsync.when(
+            data: (count) => TextButton.icon(
+              onPressed: () => _syncNow(context, ref),
+              icon: Icon(
+                count > 0 ? Icons.cloud_upload_outlined : Icons.cloud_done_outlined,
+                color: Colors.white,
+              ),
+              label: Text(
+                count > 0 ? 'Sync ($count)' : 'Synced',
+                style: const TextStyle(color: Colors.white),
+              ),
+            ),
+            loading: () => const SizedBox.shrink(),
+            error: (_, _) => const SizedBox.shrink(),
+          ),
+        ],
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () => _showAddHouseDialog(context, ref),
+        icon: const Icon(Icons.add_home_outlined),
+        label: Text(l10n.t('addHouse')),
+      ),
+      body: RefreshIndicator(
+        onRefresh: () async {
+          ref.read(refreshCounterProvider.notifier).bump();
+        },
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            sessionAsync.when(
+              data: (s) => s.society == null
+                  ? const SizedBox.shrink()
+                  : Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.location_city,
+                              size: 18, color: AppTheme.forestPrimary),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              '${s.society!.name} • ${s.society!.city} • Invite: ${s.society!.inviteCode}',
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+              loading: () => const SizedBox.shrink(),
+              error: (_, _) => const SizedBox.shrink(),
+            ),
+            societyAsync.when(
+              data: (society) {
+                if (society == null) return const SizedBox.shrink();
+                return Column(
+                  children: [
+                    StockAndFluxSummaryCard(
+                      title: '${l10n.t('societyTotal')}: ${society.name}',
+                      subtitle: '${society.city}, ${society.country}',
+                      stockTonnes: society.stockCo2eTonnes,
+                      stockRange: society.stockRangeTonnes,
+                      annualCaptureTonnes: society.annualCaptureTonnes,
+                      hasModelledFlux: society.hasModelledFlux,
+                      houseCount: society.houseCount,
+                      treeCount: society.aliveTreeCount,
+                    ),
+                    EstimatedCreditCard(creditEstimate: society.creditEstimate),
+                  ],
+                );
+              },
+              loading: () => const Center(child: CircularProgressIndicator()),
+              error: (err, _) => Text('Error loading society: $err'),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  l10n.t('myHouses'),
+                  style: Theme.of(context)
+                      .textTheme
+                      .titleMedium
+                      ?.copyWith(fontWeight: FontWeight.bold),
+                ),
+                TextButton.icon(
+                  onPressed: () => _showAddHouseDialog(context, ref),
+                  icon: const Icon(Icons.add),
+                  label: Text(l10n.t('addHouse')),
+                ),
+              ],
+            ),
+            housesAsync.when(
+              data: (houses) {
+                if (houses.isEmpty) {
+                  return Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                        children: [
+                          const Icon(Icons.home_work_outlined,
+                              size: 40, color: Colors.grey),
+                          const SizedBox(height: 8),
+                          const Text('No houses yet. Add your house to start recording trees.'),
+                          const SizedBox(height: 12),
+                          ElevatedButton(
+                            onPressed: () => _showAddHouseDialog(context, ref),
+                            child: Text(l10n.t('addHouse')),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                }
+
+                return Column(
+                  children: houses
+                      .map(
+                        (h) => Card(
+                          child: ListTile(
+                            leading: CircleAvatar(
+                              backgroundColor: Colors.green.shade100,
+                              child: const Icon(
+                                Icons.home,
+                                color: AppTheme.forestPrimary,
+                              ),
+                            ),
+                            title: Text(
+                              h.displayName,
+                              style:
+                                  const TextStyle(fontWeight: FontWeight.w600),
+                            ),
+                            subtitle: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Owner: ${h.ownerName} (${h.ownershipStatus.label}) • ${h.aliveTreeCount} alive trees\n'
+                                  'Stock: ${AppFormatters.kg(h.stockCo2eKg)} • Flux: ${AppFormatters.kg(h.annualCaptureKg)}/yr',
+                                ),
+                                const SizedBox(height: 4),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 4,
+                                  children: [
+                                    Chip(
+                                      visualDensity: VisualDensity.compact,
+                                      label: Text(h.verificationStatus.label),
+                                    ),
+                                    if (h.testingIdentitySkipped)
+                                      const Chip(
+                                        visualDensity: VisualDensity.compact,
+                                        label: Text(
+                                          'Testing / Identity Not Verified',
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                                if (h.rejectionReason != null &&
+                                    h.rejectionReason!.isNotEmpty)
+                                  Text(
+                                    'Rejection reason: ${h.rejectionReason}',
+                                    style:
+                                        TextStyle(color: Colors.red.shade700),
+                                  ),
+                              ],
+                            ),
+                            isThreeLine: true,
+                            trailing: h.verificationStatus ==
+                                        HouseVerificationStatus.rejected ||
+                                    h.verificationStatus ==
+                                        HouseVerificationStatus.needsInfo
+                                ? OutlinedButton(
+                                    onPressed: () =>
+                                        _resubmitHouseDialog(context, ref, h),
+                                    child: const Text('Resubmit'),
+                                  )
+                                : const Icon(Icons.chevron_right),
+                            onTap: () => context.push('/house/${h.houseId}'),
+                          ),
+                        ),
+                      )
+                      .toList(),
+                );
+              },
+              loading: () => const Center(child: CircularProgressIndicator()),
+              error: (err, _) => Text('Error loading houses: $err'),
+            ),
+            const SizedBox(height: 80),
+          ],
+        ),
+      ),
+    );
+  }
+}

@@ -1,0 +1,1470 @@
+import 'package:drift/drift.dart';
+import 'package:uuid/uuid.dart';
+
+import '../../core/utils/password_hasher.dart';
+import '../../domain/models/domain_enums.dart';
+import '../local/app_database.dart';
+import '../sync/supabase_sync_service.dart';
+import 'carbon_repository.dart';
+
+class SocietyNetFootprint {
+  const SocietyNetFootprint({
+    required this.annualSequestrationKg,
+    required this.annualEmissionsKg,
+    required this.netEmissionsKg,
+    required this.emissionsByCategoryKg,
+  });
+
+  final double annualSequestrationKg;
+  final double annualEmissionsKg;
+  final double netEmissionsKg;
+  final Map<String, double> emissionsByCategoryKg;
+
+  double get annualSequestrationTonnes => annualSequestrationKg / 1000.0;
+  double get annualEmissionsTonnes => annualEmissionsKg / 1000.0;
+  double get netEmissionsTonnes => netEmissionsKg / 1000.0;
+  bool get isCarbonNegative => netEmissionsKg < 0;
+}
+
+class PlatformOverviewStats {
+  const PlatformOverviewStats({
+    required this.totalSocieties,
+    required this.approvedSocieties,
+    required this.totalUsers,
+    required this.totalTrees,
+    required this.totalProjects,
+    required this.verifiedProjects,
+    required this.totalListings,
+    required this.availableCredits,
+    required this.totalPurchases,
+    required this.totalRevenueUsd,
+    required this.pendingTreeRequests,
+    required this.openComplaints,
+  });
+
+  final int totalSocieties;
+  final int approvedSocieties;
+  final int totalUsers;
+  final int totalTrees;
+  final int totalProjects;
+  final int verifiedProjects;
+  final int totalListings;
+  final double availableCredits;
+  final int totalPurchases;
+  final double totalRevenueUsd;
+  final int pendingTreeRequests;
+  final int openComplaints;
+}
+
+/// Community, marketplace and governance workflows that build on the core
+/// [CarbonRepository] CRUD surface.
+extension CarbonRepositoryWorkflows on CarbonRepository {
+  static const Uuid _wfUuid = Uuid();
+
+  // ===========================================================================
+  // PERMISSION HELPERS
+  // ===========================================================================
+
+  Future<User> _actor(String actorId) async {
+    final user = await getUserById(actorId);
+    if (user == null) {
+      throw StateError('Actor $actorId not found.');
+    }
+    return user;
+  }
+
+  Future<User> _requireRole(String actorId, bool Function(UserRole role) allow) async {
+    final actor = await _actor(actorId);
+    if (!allow(UserRole.fromDb(actor.role))) {
+      throw StateError('Your role is not allowed to perform this action.');
+    }
+    return actor;
+  }
+
+  void _requireSameSociety(User actor, String societyId) {
+    final role = UserRole.fromDb(actor.role);
+    if (role == UserRole.superAdmin) return;
+    if (actor.societyId == null || actor.societyId != societyId) {
+      throw StateError('Cross-society access denied.');
+    }
+  }
+
+  // ===========================================================================
+  // USER & SOCIETY ADMINISTRATION
+  // ===========================================================================
+
+  Future<User> registerPublicUserAccount({
+    required String name,
+    required String email,
+    String phone = '',
+    required UserRole role,
+    bool testingIdentityUnverified = false,
+    BuyerType buyerType = BuyerType.individual,
+    String organizationName = '',
+    String country = 'Pakistan',
+    String address = '',
+    String contactPerson = '',
+  }) async {
+    if (!role.canPublicSelfRegister) {
+      throw StateError('${role.label} accounts can only be created by a Super Admin.');
+    }
+    return upsertUser(
+      id: _wfUuid.v4(),
+      name: name.trim(),
+      emailOrPhone: email.trim().toLowerCase(),
+      phone: phone.trim(),
+      role: role,
+      status: UserAccountStatus.active,
+      emailVerified: true,
+      testingIdentityUnverified: testingIdentityUnverified,
+      buyerType: role == UserRole.carbonCreditBuyer ? buyerType : null,
+      organizationName: organizationName.trim(),
+      country: country.trim(),
+      address: address.trim(),
+      contactPerson: contactPerson.trim(),
+    );
+  }
+
+  Future<User> createStaffAccountBySuperAdmin({
+    required String actorId,
+    String? id,
+    required String name,
+    required String email,
+    required String username,
+    String phone = '',
+    required UserRole role,
+    required String societyId,
+    required String initialPassword,
+  }) async {
+    final actor = await _actor(actorId);
+    if (UserRole.fromDb(actor.role) != UserRole.superAdmin) {
+      throw StateError('Only Super Admin can create Society Admin or Environmental Officer accounts.');
+    }
+    if (initialPassword.length < 8) {
+      throw StateError('Initial password must be at least 8 characters.');
+    }
+    if (!role.canManageSociety && role != UserRole.environmentalOfficer) {
+      throw StateError('${role.label} is not a staff role.');
+    }
+    final emailKey = email.trim().toLowerCase();
+    final usernameKey = username.trim().toLowerCase();
+    final emailClash = emailKey.isEmpty
+        ? <User>[]
+        : await (db.select(db.users)
+              ..where((u) => u.emailOrPhone.lower().equals(emailKey)))
+            .get();
+    final usernameClash = usernameKey.isEmpty
+        ? <User>[]
+        : await (db.select(db.users)
+              ..where((u) => u.username.lower().equals(usernameKey)))
+            .get();
+    if (emailClash.any((u) => u.id != id) ||
+        usernameClash.any((u) => u.id != id)) {
+      throw StateError('A user with this email or username already exists.');
+    }
+    final created = await upsertUser(
+      id: id ?? _wfUuid.v4(),
+      name: name.trim(),
+      username: username.trim().toLowerCase(),
+      emailOrPhone: email.trim().toLowerCase(),
+      phone: phone.trim(),
+      role: role,
+      societyId: societyId,
+      status: UserAccountStatus.active,
+      emailVerified: true,
+      passwordHash: PasswordHasher.hash(initialPassword),
+    );
+
+    await createNotification(
+      userId: created.id,
+      societyId: societyId,
+      title: 'Staff Account Assigned',
+      body: 'Super Admin assigned your ${role.label} account.',
+      category: 'governance',
+      entityId: created.id,
+    );
+    await logAuditAction(
+      userId: actorId,
+      action: 'create_staff_account',
+      entity: 'user',
+      entityId: created.id,
+      details: {'role': role.dbValue, 'societyId': societyId},
+    );
+    return created;
+  }
+
+  Future<void> deleteUserAccountByAdmin({
+    required String targetUserId,
+    required String actorId,
+    SupabaseSyncService? syncService,
+  }) async {
+    await _requireRole(actorId, (role) => role.isSuperAdmin);
+    if (syncService != null && syncService.hasCloudSession) {
+      await syncService.deleteUserRemote(targetUserId);
+    }
+    await deleteUserData(targetUserId);
+    await logAuditAction(userId: actorId, action: 'admin_delete_user', entity: 'user', entityId: targetUserId);
+  }
+
+  Future<void> updateUserStatusAndRole({
+    required String userId,
+    UserAccountStatus? status,
+    UserRole? role,
+    bool? buyerVerified,
+    required String actorId,
+  }) async {
+    await _requireRole(actorId, (r) => r.isSuperAdmin || r.isSocietyAdmin);
+    await (db.update(db.users)..where((u) => u.id.equals(userId))).write(
+      UsersCompanion(
+        status: status != null ? Value(status.dbValue) : const Value.absent(),
+        role: role != null ? Value(role.dbValue) : const Value.absent(),
+        buyerVerified: buyerVerified != null ? Value(buyerVerified) : const Value.absent(),
+        updatedAt: Value(DateTime.now().toUtc()),
+        synced: const Value(false),
+      ),
+    );
+    await logAuditAction(
+      userId: actorId,
+      action: 'update_user',
+      entity: 'user',
+      entityId: userId,
+      details: {
+        if (status != null) 'status': status.dbValue,
+        if (role != null) 'role': role.dbValue,
+        'buyerVerified': ?buyerVerified,
+      },
+    );
+  }
+
+  Future<List<User>> getAllUsers({String? societyId}) {
+    final query = db.select(db.users);
+    if (societyId != null) {
+      query.where((u) => u.societyId.equals(societyId));
+    }
+    query.orderBy([(u) => OrderingTerm.asc(u.name)]);
+    return query.get();
+  }
+
+  Future<void> updateSocietyStatus({required String societyId, required SocietyStatus status, required String actorId}) async {
+    await _requireRole(actorId, (role) => role.isSuperAdmin);
+    await (db.update(db.societies)..where((s) => s.id.equals(societyId))).write(
+      SocietiesCompanion(status: Value(status.dbValue), updatedAt: Value(DateTime.now().toUtc()), synced: const Value(false)),
+    );
+  }
+
+  Future<void> reviewHouseVerification({
+    required String houseId,
+    required HouseVerificationStatus status,
+    String? rejectionReason,
+    required String reviewerId,
+  }) async {
+    final reviewer = await _requireRole(reviewerId, (role) => role.canVerifyTrees);
+    final house = await (db.select(db.houses)..where((h) => h.id.equals(houseId))).getSingleOrNull();
+    if (house == null) throw StateError('House not found.');
+    _requireSameSociety(reviewer, house.societyId);
+
+    await (db.update(db.houses)..where((h) => h.id.equals(houseId))).write(
+      HousesCompanion(
+        verificationStatus: Value(status.dbValue),
+        rejectionReason: Value(status == HouseVerificationStatus.rejected ? rejectionReason : null),
+        updatedAt: Value(DateTime.now().toUtc()),
+        synced: const Value(false),
+      ),
+    );
+
+    await createNotification(
+      societyId: house.societyId,
+      userId: house.createdBy,
+      title: switch (status) {
+        HouseVerificationStatus.approved => 'House Approved',
+        HouseVerificationStatus.rejected => 'House Verification Rejected',
+        HouseVerificationStatus.needsInfo => 'House Verification: More Info Needed',
+        HouseVerificationStatus.pending => 'House Verification Pending',
+      },
+      body: status == HouseVerificationStatus.rejected && (rejectionReason ?? '').isNotEmpty
+          ? 'House ${house.houseNo}: $rejectionReason'
+          : 'House ${house.houseNo} is now ${status.label}.',
+      category: 'house_verification',
+      entityId: houseId,
+    );
+    await logAuditAction(
+      userId: reviewerId,
+      action: 'review_house_verification',
+      entity: 'house',
+      entityId: houseId,
+      details: {'status': status.dbValue, 'reason': rejectionReason},
+    );
+  }
+
+  Future<void> resubmitHouseVerification({
+    required String houseId,
+    required String houseNo,
+    String block = '',
+    String streetNo = '',
+    String propertyAddress = '',
+    required PropertyOwnershipStatus ownershipStatus,
+    bool testingIdentitySkipped = false,
+    required String residentId,
+  }) async {
+    final house = await (db.select(db.houses)..where((h) => h.id.equals(houseId))).getSingleOrNull();
+    if (house == null) throw StateError('House not found.');
+    if (house.verificationStatus == HouseVerificationStatus.approved.dbValue) {
+      throw StateError('Approved houses cannot be resubmitted.');
+    }
+    final membership = await (db.select(db.houseMembers)
+          ..where((m) => m.houseId.equals(houseId) & m.userId.equals(residentId)))
+        .getSingleOrNull();
+    if (membership == null) {
+      throw StateError('You can only resubmit your own house.');
+    }
+
+    await (db.update(db.houses)..where((h) => h.id.equals(houseId))).write(
+      HousesCompanion(
+        houseNo: Value(houseNo.trim()),
+        block: Value(block.trim()),
+        streetNo: Value(streetNo.trim()),
+        propertyAddress: Value(propertyAddress.trim()),
+        ownershipStatus: Value(ownershipStatus.dbValue),
+        testingIdentitySkipped: Value(testingIdentitySkipped),
+        verificationStatus: Value(HouseVerificationStatus.pending.dbValue),
+        rejectionReason: const Value(null),
+        updatedAt: Value(DateTime.now().toUtc()),
+        synced: const Value(false),
+      ),
+    );
+    await createNotification(
+      societyId: house.societyId,
+      title: 'House Verification Resubmitted',
+      body: 'House ${houseNo.trim()} was resubmitted and awaits Society Admin review.',
+      category: 'house_verification',
+      entityId: houseId,
+    );
+    await logAuditAction(
+      userId: residentId,
+      action: 'resubmit_house_verification',
+      entity: 'house',
+      entityId: houseId,
+    );
+  }
+
+  // ===========================================================================
+  // SOCIETY AREAS
+  // ===========================================================================
+
+  Future<SocietyArea> createSocietyArea({
+    required String societyId,
+    required String name,
+    AreaType areaType = AreaType.park,
+    double areaHectares = 0.0,
+    String description = '',
+    String? assignedOfficerId,
+    required String actorId,
+  }) async {
+    final actor = await _requireRole(actorId, (role) => role.canVerifyTrees);
+    _requireSameSociety(actor, societyId);
+    final now = DateTime.now().toUtc();
+    final id = _wfUuid.v4();
+    await db.into(db.societyAreas).insert(
+      SocietyAreasCompanion.insert(
+        id: id,
+        societyId: societyId,
+        name: name.trim(),
+        areaType: Value(areaType.dbValue),
+        areaHectares: Value(areaHectares),
+        description: Value(description.trim()),
+        assignedOfficerId: Value(assignedOfficerId),
+        createdAt: now,
+        updatedAt: now,
+        synced: const Value(false),
+      ),
+    );
+    await logAuditAction(
+      userId: actorId,
+      action: 'create_society_area',
+      entity: 'society_area',
+      entityId: id,
+      details: {'name': name, 'societyId': societyId},
+    );
+    return (await (db.select(db.societyAreas)..where((a) => a.id.equals(id))).getSingle());
+  }
+
+  Future<List<SocietyArea>> getSocietyAreas(String societyId) {
+    return (db.select(db.societyAreas)
+          ..where((a) => a.societyId.equals(societyId))
+          ..orderBy([(a) => OrderingTerm.asc(a.name)]))
+        .get();
+  }
+
+  // ===========================================================================
+  // TREE REQUESTS & INSPECTIONS
+  // ===========================================================================
+
+  Future<List<Tree>> getSocietyTrees(String societyId) {
+    return (db.select(db.trees)
+          ..where((t) => t.societyId.equals(societyId) & t.deletedAt.isNull())
+          ..orderBy([(t) => OrderingTerm.desc(t.updatedAt)]))
+        .get();
+  }
+
+  Future<TreeRequest> submitTreeRequest({
+    required String societyId,
+    String? houseId,
+    String? areaId,
+    required String requestedBy,
+    required String speciesId,
+    required String label,
+    TreeOwnershipType ownershipType = TreeOwnershipType.privateResident,
+    double? estimatedCircumferenceCm = 0,
+    double? estimatedHeightM = 0,
+    String notes = '',
+  }) async {
+    final requester = await _actor(requestedBy);
+    _requireSameSociety(requester, societyId);
+    final now = DateTime.now().toUtc();
+    final id = _wfUuid.v4();
+    await db.into(db.treeRequests).insert(
+      TreeRequestsCompanion.insert(
+        id: id,
+        societyId: societyId,
+        houseId: Value(ownershipType == TreeOwnershipType.publicSociety ? null : houseId),
+        areaId: Value(ownershipType == TreeOwnershipType.publicSociety ? areaId : null),
+        requestedBy: requestedBy,
+        speciesId: speciesId,
+        label: label.trim(),
+        ownershipType: Value(ownershipType.dbValue),
+        estimatedCircumferenceCm: estimatedCircumferenceCm ?? 0,
+        estimatedHeightM: estimatedHeightM ?? 0,
+        notes: Value(notes.trim()),
+        status: Value(TreeRequestStatus.pending.dbValue),
+        createdAt: now,
+        updatedAt: now,
+        synced: const Value(false),
+      ),
+    );
+    await createNotification(
+      societyId: societyId,
+      title: 'New Tree Registration Request',
+      body: '$label submitted for verification.',
+      category: 'tree_request',
+      entityId: id,
+    );
+    return (await (db.select(db.treeRequests)..where((r) => r.id.equals(id))).getSingle());
+  }
+
+  Future<List<TreeRequest>> getTreeRequests({required String societyId, String? requestedBy}) {
+    final query = db.select(db.treeRequests)
+      ..where((r) => r.societyId.equals(societyId));
+    if (requestedBy != null) {
+      query.where((r) => r.requestedBy.equals(requestedBy));
+    }
+    query.orderBy([(r) => OrderingTerm.desc(r.createdAt)]);
+    return query.get();
+  }
+
+  Future<TreeRequest> reviewTreeRequest({
+    required String requestId,
+    required TreeRequestStatus status,
+    String officerNotes = '',
+    DateTime? inspectionDate,
+    double? verifiedCircumferenceCm,
+    double? verifiedHeightM,
+    required String reviewerId,
+  }) async {
+    final reviewer = await _requireRole(reviewerId, (role) => role.canVerifyTrees);
+    final request = await (db.select(db.treeRequests)..where((r) => r.id.equals(requestId))).getSingleOrNull();
+    if (request == null) throw StateError('Tree request not found.');
+    _requireSameSociety(reviewer, request.societyId);
+
+    String? approvedTreeId = request.approvedTreeId;
+    final now = DateTime.now().toUtc();
+
+    if (status == TreeRequestStatus.approved) {
+      final circumference = verifiedCircumferenceCm != null && verifiedCircumferenceCm > 0
+          ? verifiedCircumferenceCm
+          : request.estimatedCircumferenceCm;
+      final height = verifiedHeightM != null && verifiedHeightM > 0
+          ? verifiedHeightM
+          : request.estimatedHeightM;
+      if (circumference <= 0 || height <= 0) {
+        throw StateError('Verified girth and height are required to approve a tree.');
+      }
+      final tree = await addTree(
+        houseId: request.houseId,
+        areaId: request.areaId,
+        societyId: request.societyId,
+        speciesId: request.speciesId,
+        label: request.label,
+        ownershipType: TreeOwnershipType.fromDb(request.ownershipType),
+        notes: request.notes,
+        healthStatus: TreeHealthStatus.healthy,
+        verificationStatus: TreeVerificationStatus.verified,
+        verifiedBy: reviewerId,
+        createdBy: reviewerId,
+      );
+      await addMeasurement(
+        treeId: tree.id,
+        measuredAt: now,
+        circumferenceCm: circumference,
+        heightM: height,
+        method: MeasurementMethod.tape,
+        verifiedBy: reviewerId,
+        createdBy: reviewerId,
+      );
+      approvedTreeId = tree.id;
+    }
+
+    await (db.update(db.treeRequests)..where((r) => r.id.equals(requestId))).write(
+      TreeRequestsCompanion(
+        status: Value(status.dbValue),
+        officerNotes: Value(officerNotes.trim()),
+        inspectionDate: Value(inspectionDate),
+        reviewedBy: Value(reviewerId),
+        approvedTreeId: Value(approvedTreeId),
+        updatedAt: Value(now),
+        synced: const Value(false),
+      ),
+    );
+
+    await createNotification(
+      societyId: request.societyId,
+      userId: request.requestedBy,
+      title: 'Tree Request ${status.label}',
+      body: status == TreeRequestStatus.approved
+          ? 'Your tree "${request.label}" was approved and verified.'
+          : 'Your tree request "${request.label}" is now ${status.label}. ${officerNotes.trim()}',
+      category: 'tree_request',
+      entityId: requestId,
+    );
+    await logAuditAction(
+      userId: reviewerId,
+      action: 'review_tree_request',
+      entity: 'tree_request',
+      entityId: requestId,
+      details: {'status': status.dbValue},
+    );
+    return (await (db.select(db.treeRequests)..where((r) => r.id.equals(requestId))).getSingle());
+  }
+
+  Future<List<TreeInspection>> getInspectionsForSociety(String societyId) {
+    return (db.select(db.treeInspections)
+          ..where((i) => i.societyId.equals(societyId))
+          ..orderBy([(i) => OrderingTerm.desc(i.inspectedAt)]))
+        .get();
+  }
+
+  Future<void> recordTreeInspection({
+    required String treeId,
+    required String societyId,
+    required String inspectorId,
+    required TreeHealthStatus healthStatus,
+    DateTime? inspectedAt,
+    double? observedCircumferenceCm,
+    double? observedHeightM,
+    String notes = '',
+    bool followUpRequired = false,
+  }) async {
+    final inspector = await _requireRole(inspectorId, (role) => role.canVerifyTrees);
+    _requireSameSociety(inspector, societyId);
+    final when = (inspectedAt ?? DateTime.now()).toUtc();
+    final id = _wfUuid.v4();
+    await db.into(db.treeInspections).insert(
+      TreeInspectionsCompanion.insert(
+        id: id,
+        treeId: treeId,
+        societyId: societyId,
+        inspectorId: inspectorId,
+        inspectedAt: when,
+        healthStatus: Value(healthStatus.dbValue),
+        observedCircumferenceCm: Value(observedCircumferenceCm),
+        observedHeightM: Value(observedHeightM),
+        notes: Value(notes.trim()),
+        followUpRequired: Value(followUpRequired),
+        createdAt: DateTime.now().toUtc(),
+        synced: const Value(false),
+      ),
+    );
+
+    await (db.update(db.trees)..where((t) => t.id.equals(treeId))).write(
+      TreesCompanion(
+        healthStatus: Value(healthStatus.dbValue),
+        updatedAt: Value(DateTime.now().toUtc()),
+        synced: const Value(false),
+      ),
+    );
+
+    // A field inspection that records new girth/height also produces a
+    // verified growth measurement, which recalculates the tree's stock.
+    if (observedCircumferenceCm != null &&
+        observedCircumferenceCm > 0 &&
+        observedHeightM != null &&
+        observedHeightM > 0) {
+      await addMeasurement(
+        treeId: treeId,
+        measuredAt: when,
+        circumferenceCm: observedCircumferenceCm,
+        heightM: observedHeightM,
+        method: MeasurementMethod.tape,
+        verifiedBy: inspectorId,
+        createdBy: inspectorId,
+      );
+    }
+
+    await logAuditAction(
+      userId: inspectorId,
+      action: 'record_tree_inspection',
+      entity: 'tree_inspection',
+      entityId: id,
+      details: {'treeId': treeId, 'health': healthStatus.dbValue},
+    );
+  }
+
+  // ===========================================================================
+  // CAMPAIGNS & ADOPTIONS
+  // ===========================================================================
+
+  Future<PlantationCampaign> createCampaign({
+    required String societyId,
+    required String title,
+    String description = '',
+    int targetTrees = 0,
+    int plantedTrees = 0,
+    DateTime? startDate,
+    DateTime? endDate,
+    String? areaId,
+    required String createdBy,
+  }) async {
+    final actor = await _requireRole(createdBy, (role) => role.canManageSociety);
+    _requireSameSociety(actor, societyId);
+    final now = DateTime.now().toUtc();
+    final id = _wfUuid.v4();
+    await db.into(db.plantationCampaigns).insert(
+      PlantationCampaignsCompanion.insert(
+        id: id,
+        societyId: societyId,
+        areaId: Value(areaId),
+        title: title.trim(),
+        description: Value(description.trim()),
+        targetTrees: Value(targetTrees),
+        plantedTrees: Value(plantedTrees),
+        startDate: (startDate ?? now).toUtc(),
+        endDate: (endDate ?? now.add(const Duration(days: 30))).toUtc(),
+        status: Value(CampaignStatus.active.dbValue),
+        createdBy: createdBy,
+        createdAt: now,
+        updatedAt: now,
+        synced: const Value(false),
+      ),
+    );
+    await logAuditAction(
+      userId: createdBy,
+      action: 'create_campaign',
+      entity: 'campaign',
+      entityId: id,
+      details: {'title': title},
+    );
+    return (await (db.select(db.plantationCampaigns)..where((c) => c.id.equals(id))).getSingle());
+  }
+
+  Future<List<PlantationCampaign>> getCampaigns(String societyId) {
+    return (db.select(db.plantationCampaigns)
+          ..where((c) => c.societyId.equals(societyId))
+          ..orderBy([(c) => OrderingTerm.desc(c.startDate)]))
+        .get();
+  }
+
+  Future<TreeAdoption> adoptTree({
+    required String treeId,
+    required String societyId,
+    required String userId,
+    String? campaignId,
+    String notes = '',
+  }) async {
+    final tree = await getTree(treeId);
+    if (tree == null) throw StateError('Tree not found.');
+    final id = _wfUuid.v4();
+    final now = DateTime.now().toUtc();
+    await db.into(db.treeAdoptions).insert(
+      TreeAdoptionsCompanion.insert(
+        id: id,
+        campaignId: Value(campaignId),
+        treeId: treeId,
+        societyId: societyId,
+        userId: userId,
+        notes: Value(notes.trim()),
+        adoptedAt: now,
+        synced: const Value(false),
+      ),
+    );
+    if (campaignId != null) {
+      final campaign = await (db.select(db.plantationCampaigns)
+            ..where((c) => c.id.equals(campaignId)))
+          .getSingleOrNull();
+      if (campaign != null) {
+        await (db.update(db.plantationCampaigns)..where((c) => c.id.equals(campaignId))).write(
+          PlantationCampaignsCompanion(
+            plantedTrees: Value(campaign.plantedTrees + 1),
+            updatedAt: Value(now),
+            synced: const Value(false),
+          ),
+        );
+      }
+    }
+    await logAuditAction(
+      userId: userId,
+      action: 'adopt_tree',
+      entity: 'tree_adoption',
+      entityId: id,
+      details: {'treeId': treeId, 'campaignId': campaignId},
+    );
+    return (await (db.select(db.treeAdoptions)..where((a) => a.id.equals(id))).getSingle());
+  }
+
+  Future<List<TreeAdoption>> getAdoptionsForSociety(String societyId, {String? userId}) {
+    final query = db.select(db.treeAdoptions)
+      ..where((a) => a.societyId.equals(societyId));
+    if (userId != null) {
+      query.where((a) => a.userId.equals(userId));
+    }
+    query.orderBy([(a) => OrderingTerm.desc(a.adoptedAt)]);
+    return query.get();
+  }
+
+  // ===========================================================================
+  // EMISSIONS
+  // ===========================================================================
+
+  Future<EmissionRecord> addEmissionRecord({
+    required String societyId,
+    required int periodYear,
+    required int periodMonth,
+    required EmissionCategory category,
+    required double activityAmount,
+    double? emissionFactor,
+    String notes = '',
+    required String recordedBy,
+  }) async {
+    if (activityAmount < 0) throw StateError('Activity amount cannot be negative.');
+    final actor = await _requireRole(recordedBy, (role) => role.canManageEmissions);
+    _requireSameSociety(actor, societyId);
+    final factor = emissionFactor ?? category.defaultFactorKgPerUnit;
+    final now = DateTime.now().toUtc();
+    final id = _wfUuid.v4();
+    await db.into(db.emissionRecords).insert(
+      EmissionRecordsCompanion.insert(
+        id: id,
+        societyId: societyId,
+        periodYear: periodYear,
+        periodMonth: periodMonth,
+        category: category.dbValue,
+        activityAmount: activityAmount,
+        activityUnit: category.defaultUnit,
+        emissionFactor: factor,
+        co2eKg: activityAmount * factor,
+        notes: Value(notes.trim()),
+        recordedBy: recordedBy,
+        createdAt: now,
+        updatedAt: now,
+        synced: const Value(false),
+      ),
+    );
+    return (await (db.select(db.emissionRecords)..where((e) => e.id.equals(id))).getSingle());
+  }
+
+  Future<List<EmissionRecord>> getEmissionRecords(String societyId) {
+    return (db.select(db.emissionRecords)
+          ..where((e) => e.societyId.equals(societyId))
+          ..orderBy([
+            (e) => OrderingTerm.desc(e.periodYear),
+            (e) => OrderingTerm.desc(e.periodMonth),
+          ]))
+        .get();
+  }
+
+  Future<SocietyNetFootprint> getSocietyNetFootprint(String societyId) async {
+    final records = await getEmissionRecords(societyId);
+    final summary = await getSocietySummary(societyId);
+    final byCategory = <String, double>{};
+    double annualEmissionsKg = 0;
+    final currentYear = DateTime.now().year;
+    for (final record in records) {
+      if (record.periodYear != currentYear) continue;
+      annualEmissionsKg += record.co2eKg;
+      byCategory.update(record.category, (value) => value + record.co2eKg, ifAbsent: () => record.co2eKg);
+    }
+    return SocietyNetFootprint(
+      annualSequestrationKg: summary.annualCaptureKg,
+      annualEmissionsKg: annualEmissionsKg,
+      netEmissionsKg: annualEmissionsKg - summary.annualCaptureKg,
+      emissionsByCategoryKg: byCategory,
+    );
+  }
+
+  // ===========================================================================
+  // PROJECTS, VERIFICATION & MARKETPLACE
+  // ===========================================================================
+
+  Future<CarbonProject> createCarbonProject({
+    required String societyId,
+    required String title,
+    required int vintageYear,
+    double estimatedTonnes = 0,
+    double pricePerCreditUsd = 15,
+    bool isDemoData = false,
+    String description = '',
+    String locationBoundary = '',
+    String baselineSummary = '',
+    String monitoringPlan = '',
+    String category = 'urban_forestry',
+    required String createdBy,
+  }) async {
+    final actor = await _requireRole(createdBy, (role) => role.canManageProjects);
+    if (UserRole.fromDb(actor.role) != UserRole.superAdmin) {
+      _requireSameSociety(actor, societyId);
+    }
+    final now = DateTime.now().toUtc();
+    final id = _wfUuid.v4();
+    await db.into(db.carbonProjects).insert(
+      CarbonProjectsCompanion.insert(
+        id: id,
+        societyId: societyId,
+        title: title.trim(),
+        description: Value(description.trim()),
+        category: Value(category),
+        locationBoundary: Value(locationBoundary.trim()),
+        baselineSummary: Value(baselineSummary.trim()),
+        monitoringPlan: Value(monitoringPlan.trim()),
+        vintageYear: vintageYear,
+        estimatedTonnes: Value(estimatedTonnes),
+        pricePerCreditUsd: Value(pricePerCreditUsd),
+        status: Value(CarbonProjectStatus.draft.dbValue),
+        isDemoData: Value(isDemoData),
+        createdBy: createdBy,
+        createdAt: now,
+        updatedAt: now,
+        synced: const Value(false),
+      ),
+    );
+    await logAuditAction(
+      userId: createdBy,
+      action: 'create_carbon_project',
+      entity: 'carbon_project',
+      entityId: id,
+      details: {'title': title, 'societyId': societyId},
+    );
+    return (await (db.select(db.carbonProjects)..where((p) => p.id.equals(id))).getSingle());
+  }
+
+  Future<List<CarbonProject>> getCarbonProjects({String? societyId}) {
+    final query = db.select(db.carbonProjects);
+    if (societyId != null) {
+      query.where((p) => p.societyId.equals(societyId));
+    }
+    query.orderBy([(p) => OrderingTerm.desc(p.createdAt)]);
+    return query.get();
+  }
+
+  Future<void> updateCarbonProjectStatus({
+    required String projectId,
+    required CarbonProjectStatus status,
+    required String actorId,
+  }) async {
+    final project = await (db.select(db.carbonProjects)..where((p) => p.id.equals(projectId))).getSingleOrNull();
+    if (project == null) throw StateError('Project not found.');
+    final actor = await _requireRole(actorId, (role) => role.canManageProjects);
+    if (UserRole.fromDb(actor.role) != UserRole.superAdmin) {
+      _requireSameSociety(actor, project.societyId);
+    }
+    await (db.update(db.carbonProjects)..where((p) => p.id.equals(projectId))).write(
+      CarbonProjectsCompanion(
+        status: Value(status.dbValue),
+        updatedAt: Value(DateTime.now().toUtc()),
+        synced: const Value(false),
+      ),
+    );
+    await logAuditAction(
+      userId: actorId,
+      action: 'update_project_status',
+      entity: 'carbon_project',
+      entityId: projectId,
+      details: {'status': status.dbValue},
+    );
+  }
+
+  Future<VerificationRecord> verifyAndIssueCredits({
+    required String projectId,
+    required String verifierName,
+    required String standardName,
+    required double verifiedTonnes,
+    required String actorId,
+  }) async {
+    if (verifiedTonnes <= 0) throw StateError('Verified tonnage must be greater than zero.');
+    final project = await (db.select(db.carbonProjects)..where((p) => p.id.equals(projectId))).getSingleOrNull();
+    if (project == null) throw StateError('Project not found.');
+    final actor = await _requireRole(actorId, (role) => role.canManageProjects);
+    if (UserRole.fromDb(actor.role) != UserRole.superAdmin) {
+      _requireSameSociety(actor, project.societyId);
+    }
+    final now = DateTime.now().toUtc();
+
+    final verificationId = _wfUuid.v4();
+    await db.into(db.verificationRecords).insert(
+      VerificationRecordsCompanion.insert(
+        id: verificationId,
+        projectId: projectId,
+        verifierName: verifierName.trim(),
+        standardName: standardName.trim(),
+        verifiedTonnes: verifiedTonnes,
+        status: const Value('verified'),
+        verifiedAt: now,
+        createdAt: now,
+        synced: const Value(false),
+      ),
+    );
+
+    await db.into(db.carbonCredits).insert(
+      CarbonCreditsCompanion.insert(
+        id: _wfUuid.v4(),
+        projectId: projectId,
+        serialPrefix: 'DEMO-${projectId.substring(0, 4).toUpperCase()}',
+        vintageYear: project.vintageYear,
+        totalCredits: verifiedTonnes,
+        availableCredits: verifiedTonnes,
+        status: const Value('issued'),
+        createdAt: now,
+        synced: const Value(false),
+      ),
+    );
+
+    await (db.update(db.carbonProjects)..where((p) => p.id.equals(projectId))).write(
+      CarbonProjectsCompanion(
+        verifiedTonnes: Value(verifiedTonnes),
+        issuedCredits: Value(project.issuedCredits + verifiedTonnes),
+        availableCredits: Value(project.availableCredits + verifiedTonnes),
+        isOfficiallyVerified: const Value(true),
+        status: Value(CarbonProjectStatus.creditsIssued.dbValue),
+        updatedAt: Value(now),
+        synced: const Value(false),
+      ),
+    );
+
+    await logAuditAction(
+      userId: actorId,
+      action: 'verify_and_issue_credits',
+      entity: 'carbon_project',
+      entityId: projectId,
+      details: {'verifiedTonnes': verifiedTonnes, 'standard': standardName},
+    );
+    return (await (db.select(db.verificationRecords)..where((v) => v.id.equals(verificationId))).getSingle());
+  }
+
+  Future<MarketplaceListing> createMarketplaceListing({
+    required String projectId,
+    required double creditsToList,
+    required double pricePerCreditUsd,
+    required String actorId,
+  }) async {
+    if (creditsToList <= 0) throw StateError('Credits to list must be greater than zero.');
+    final project = await (db.select(db.carbonProjects)..where((p) => p.id.equals(projectId))).getSingleOrNull();
+    if (project == null) throw StateError('Project not found.');
+    if (!project.isOfficiallyVerified) {
+      throw StateError('Only officially verified projects can be listed on the marketplace.');
+    }
+    if (project.availableCredits + 1e-9 < creditsToList) {
+      throw StateError('Not enough verified credits available to list.');
+    }
+    final actor = await _requireRole(actorId, (role) => role.canManageProjects);
+    if (UserRole.fromDb(actor.role) != UserRole.superAdmin) {
+      _requireSameSociety(actor, project.societyId);
+    }
+    final now = DateTime.now().toUtc();
+    final id = _wfUuid.v4();
+    await db.into(db.marketplaceListings).insert(
+      MarketplaceListingsCompanion.insert(
+        id: id,
+        projectId: projectId,
+        societyId: project.societyId,
+        vintageYear: project.vintageYear,
+        standardName: project.registryName.trim().isEmpty ? 'Independent Standard (DEMO)' : project.registryName,
+        availableCredits: creditsToList,
+        pricePerCreditUsd: pricePerCreditUsd,
+        status: const Value('active'),
+        createdAt: now,
+        updatedAt: now,
+        synced: const Value(false),
+      ),
+    );
+    await (db.update(db.carbonProjects)..where((p) => p.id.equals(projectId))).write(
+      CarbonProjectsCompanion(
+        availableCredits: Value(project.availableCredits - creditsToList),
+        status: Value(CarbonProjectStatus.listedForSale.dbValue),
+        updatedAt: Value(now),
+        synced: const Value(false),
+      ),
+    );
+    await logAuditAction(
+      userId: actorId,
+      action: 'create_marketplace_listing',
+      entity: 'marketplace_listing',
+      entityId: id,
+      details: {'projectId': projectId, 'credits': creditsToList, 'price': pricePerCreditUsd},
+    );
+    return (await (db.select(db.marketplaceListings)..where((l) => l.id.equals(id))).getSingle());
+  }
+
+  Future<List<MarketplaceListing>> getMarketplaceListings({String? societyId}) {
+    final query = db.select(db.marketplaceListings);
+    if (societyId != null) {
+      query.where((l) => l.societyId.equals(societyId));
+    }
+    query.orderBy([(l) => OrderingTerm.desc(l.createdAt)]);
+    return query.get();
+  }
+
+  Future<Purchase> purchaseCredits({
+    required String listingId,
+    required String buyerId,
+    required double quantity,
+    String beneficiaryName = '',
+    String retirementReason = '',
+    SimulatedPaymentOutcome simulatedOutcome = SimulatedPaymentOutcome.success,
+  }) async {
+    if (quantity <= 0) throw StateError('Quantity must be greater than zero.');
+    final listing = await (db.select(db.marketplaceListings)..where((l) => l.id.equals(listingId))).getSingleOrNull();
+    if (listing == null) throw StateError('Listing not found.');
+    if (listing.status != 'active') throw StateError('This listing is no longer active.');
+    if (listing.availableCredits + 1e-9 < quantity) {
+      throw StateError('Only ${listing.availableCredits.toStringAsFixed(2)} tCO₂e remain on this listing. Anti-double-sale protection blocked the order.');
+    }
+    if (simulatedOutcome == SimulatedPaymentOutcome.failed) {
+      throw StateError('Simulated payment failed. No credits were transferred and inventory was not deducted.');
+    }
+
+    final now = DateTime.now().toUtc();
+    final purchaseId = _wfUuid.v4();
+    final invoiceNo = 'INV-${now.year}-${purchaseId.substring(0, 6).toUpperCase()}';
+    final status = simulatedOutcome == SimulatedPaymentOutcome.success
+        ? PurchaseStatus.paid
+        : PurchaseStatus.requested;
+
+    await db.into(db.purchases).insert(
+      PurchasesCompanion.insert(
+        id: purchaseId,
+        listingId: listingId,
+        projectId: listing.projectId,
+        societyId: listing.societyId,
+        buyerId: buyerId,
+        quantity: quantity,
+        unitPriceUsd: listing.pricePerCreditUsd,
+        totalAmountUsd: quantity * listing.pricePerCreditUsd,
+        status: Value(status.dbValue),
+        invoiceNumber: invoiceNo,
+        paymentReference: Value('SIM-${simulatedOutcome.dbValue.toUpperCase()}'),
+        beneficiaryName: Value(beneficiaryName.trim()),
+        retirementReason: Value(retirementReason.trim()),
+        createdAt: now,
+        updatedAt: now,
+        synced: const Value(false),
+      ),
+    );
+
+    await (db.update(db.marketplaceListings)..where((l) => l.id.equals(listingId))).write(
+      MarketplaceListingsCompanion(
+        availableCredits: Value(listing.availableCredits - quantity),
+        updatedAt: Value(now),
+        synced: const Value(false),
+      ),
+    );
+
+    if (status == PurchaseStatus.paid) {
+      await _recordCreditTransaction(
+        purchaseId: purchaseId,
+        projectId: listing.projectId,
+        buyerId: buyerId,
+        quantity: quantity,
+        txType: 'purchase',
+        referenceCode: invoiceNo,
+      );
+    }
+
+    await logAuditAction(
+      userId: buyerId,
+      action: 'purchase_credits',
+      entity: 'purchase',
+      entityId: purchaseId,
+      details: {'listingId': listingId, 'quantity': quantity, 'status': status.dbValue},
+    );
+    return (await (db.select(db.purchases)..where((p) => p.id.equals(purchaseId))).getSingle());
+  }
+
+  Future<Purchase> confirmPendingPurchase({required String purchaseId, required String actorId}) async {
+    final purchase = await (db.select(db.purchases)..where((p) => p.id.equals(purchaseId))).getSingleOrNull();
+    if (purchase == null) throw StateError('Purchase not found.');
+    if (purchase.status != PurchaseStatus.requested.dbValue) {
+      throw StateError('Only pending purchases can be confirmed.');
+    }
+    final now = DateTime.now().toUtc();
+    await (db.update(db.purchases)..where((p) => p.id.equals(purchaseId))).write(
+      PurchasesCompanion(
+        status: Value(PurchaseStatus.paid.dbValue),
+        updatedAt: Value(now),
+        synced: const Value(false),
+      ),
+    );
+    await _recordCreditTransaction(
+      purchaseId: purchaseId,
+      projectId: purchase.projectId,
+      buyerId: purchase.buyerId,
+      quantity: purchase.quantity,
+      txType: 'purchase',
+      referenceCode: purchase.invoiceNumber,
+    );
+    await logAuditAction(
+      userId: actorId,
+      action: 'confirm_purchase',
+      entity: 'purchase',
+      entityId: purchaseId,
+    );
+    return (await (db.select(db.purchases)..where((p) => p.id.equals(purchaseId))).getSingle());
+  }
+
+  Future<void> raisePurchaseDispute({required String purchaseId, required String buyerId, required String notes}) async {
+    final purchase = await (db.select(db.purchases)..where((p) => p.id.equals(purchaseId))).getSingleOrNull();
+    if (purchase == null) throw StateError('Purchase not found.');
+    if (purchase.buyerId != buyerId) throw StateError('You can only dispute your own purchases.');
+    await (db.update(db.purchases)..where((p) => p.id.equals(purchaseId))).write(
+      PurchasesCompanion(
+        status: Value(PurchaseStatus.disputed.dbValue),
+        disputeNotes: Value(notes.trim()),
+        updatedAt: Value(DateTime.now().toUtc()),
+        synced: const Value(false),
+      ),
+    );
+    await logAuditAction(
+      userId: buyerId,
+      action: 'dispute_purchase',
+      entity: 'purchase',
+      entityId: purchaseId,
+      details: {'notes': notes},
+    );
+  }
+
+  Future<CreditRetirement> retirePurchasedCredits({
+    required String purchaseId,
+    required String buyerId,
+    required String beneficiary,
+    String reason = '',
+  }) async {
+    final purchase = await (db.select(db.purchases)..where((p) => p.id.equals(purchaseId))).getSingleOrNull();
+    if (purchase == null) throw StateError('Purchase not found.');
+    if (purchase.buyerId != buyerId) throw StateError('You can only retire your own purchases.');
+    if (purchase.status == PurchaseStatus.retired.dbValue) {
+      final existing = await (db.select(db.creditRetirements)
+            ..where((r) => r.purchaseId.equals(purchaseId)))
+          .getSingleOrNull();
+      if (existing != null) return existing;
+    }
+    if (purchase.status != PurchaseStatus.paid.dbValue &&
+        purchase.status != PurchaseStatus.transferred.dbValue) {
+      throw StateError('Credits can only be retired after payment is confirmed.');
+    }
+
+    final now = DateTime.now().toUtc();
+    final retirementId = _wfUuid.v4();
+    final certificateCode =
+        'RET-${now.year}-${retirementId.substring(0, 8).toUpperCase()}';
+    final serialRange =
+        '${purchase.projectId.substring(0, 4).toUpperCase()}-${purchase.quantity.toStringAsFixed(2)}';
+
+    await db.into(db.creditRetirements).insert(
+      CreditRetirementsCompanion.insert(
+        id: retirementId,
+        purchaseId: purchaseId,
+        projectId: purchase.projectId,
+        buyerId: buyerId,
+        quantity: purchase.quantity,
+        serialRange: serialRange,
+        beneficiary: beneficiary.trim(),
+        reason: Value(reason.trim()),
+        certificateCode: certificateCode,
+        retiredAt: now,
+        synced: const Value(false),
+      ),
+    );
+
+    await (db.update(db.purchases)..where((p) => p.id.equals(purchaseId))).write(
+      PurchasesCompanion(
+        status: Value(PurchaseStatus.retired.dbValue),
+        updatedAt: Value(now),
+        synced: const Value(false),
+      ),
+    );
+
+    await _recordCreditTransaction(
+      purchaseId: purchaseId,
+      projectId: purchase.projectId,
+      buyerId: buyerId,
+      quantity: purchase.quantity,
+      txType: 'retirement',
+      referenceCode: certificateCode,
+    );
+
+    await logAuditAction(
+      userId: buyerId,
+      action: 'retire_credits',
+      entity: 'credit_retirement',
+      entityId: retirementId,
+      details: {'purchaseId': purchaseId, 'beneficiary': beneficiary},
+    );
+    return (await (db.select(db.creditRetirements)..where((r) => r.id.equals(retirementId))).getSingle());
+  }
+
+  Future<void> _recordCreditTransaction({
+    required String purchaseId,
+    required String projectId,
+    required String buyerId,
+    required double quantity,
+    required String txType,
+    required String referenceCode,
+  }) async {
+    await db.into(db.creditTransactions).insert(
+      CreditTransactionsCompanion.insert(
+        id: _wfUuid.v4(),
+        purchaseId: purchaseId,
+        projectId: projectId,
+        fromEntity: 'society_registry',
+        toBuyerId: buyerId,
+        quantity: quantity,
+        txType: txType,
+        referenceCode: referenceCode,
+        createdAt: DateTime.now().toUtc(),
+        synced: const Value(false),
+      ),
+    );
+  }
+
+  Future<List<Purchase>> getAllPurchases() {
+    return (db.select(db.purchases)..orderBy([(p) => OrderingTerm.desc(p.createdAt)])).get();
+  }
+
+  Future<List<Purchase>> getPurchasesForBuyer(String buyerId) {
+    return (db.select(db.purchases)
+          ..where((p) => p.buyerId.equals(buyerId))
+          ..orderBy([(p) => OrderingTerm.desc(p.createdAt)]))
+        .get();
+  }
+
+  Future<List<CreditRetirement>> getRetirementsForBuyer(String buyerId) {
+    return (db.select(db.creditRetirements)
+          ..where((r) => r.buyerId.equals(buyerId))
+          ..orderBy([(r) => OrderingTerm.desc(r.retiredAt)]))
+        .get();
+  }
+
+  // ===========================================================================
+  // DOCUMENTS, NOTIFICATIONS & COMPLAINTS
+  // ===========================================================================
+
+  Future<Document> addDocument({
+    String? societyId,
+    String? projectId,
+    required String title,
+    String docType = 'general',
+    required String fileUrl,
+    required String uploadedBy,
+  }) async {
+    final id = _wfUuid.v4();
+    await db.into(db.documents).insert(
+      DocumentsCompanion.insert(
+        id: id,
+        societyId: Value(societyId),
+        projectId: Value(projectId),
+        title: title.trim(),
+        docType: Value(docType),
+        fileUrl: fileUrl.trim(),
+        uploadedBy: uploadedBy,
+        createdAt: DateTime.now().toUtc(),
+        synced: const Value(false),
+      ),
+    );
+    return (await (db.select(db.documents)..where((d) => d.id.equals(id))).getSingle());
+  }
+
+  Future<List<Document>> getDocuments({required String societyId}) {
+    return (db.select(db.documents)
+          ..where((d) => d.societyId.equals(societyId))
+          ..orderBy([(d) => OrderingTerm.desc(d.createdAt)]))
+        .get();
+  }
+
+  Future<void> createNotification({
+    String? userId,
+    String? societyId,
+    required String title,
+    required String body,
+    String category = 'general',
+    String? entityId,
+  }) async {
+    await db.into(db.notifications).insert(
+      NotificationsCompanion.insert(
+        id: _wfUuid.v4(),
+        userId: Value(userId),
+        societyId: Value(societyId),
+        title: title,
+        body: body,
+        category: Value(category),
+        entityId: Value(entityId),
+        createdAt: DateTime.now().toUtc(),
+        synced: const Value(false),
+      ),
+    );
+  }
+
+  Future<List<Notification>> getNotifications({String? userId, String? societyId}) {
+    final query = db.select(db.notifications);
+    if (userId != null) {
+      query.where((n) => n.userId.equals(userId) | n.userId.isNull());
+    }
+    if (societyId != null) {
+      query.where((n) => n.societyId.equals(societyId) | n.societyId.isNull());
+    }
+    query.orderBy([(n) => OrderingTerm.desc(n.createdAt)]);
+    return query.get();
+  }
+
+  Future<void> markNotificationRead(String notificationId) async {
+    await (db.update(db.notifications)..where((n) => n.id.equals(notificationId))).write(
+      const NotificationsCompanion(isRead: Value(true)),
+    );
+  }
+
+  Future<Complaint> submitComplaint({
+    required String societyId,
+    required String submittedBy,
+    String? treeId,
+    String? areaId,
+    required String title,
+    required String description,
+    String category = 'tree_damage',
+  }) async {
+    final now = DateTime.now().toUtc();
+    final id = _wfUuid.v4();
+    await db.into(db.complaints).insert(
+      ComplaintsCompanion.insert(
+        id: id,
+        societyId: societyId,
+        submittedBy: submittedBy,
+        treeId: Value(treeId),
+        areaId: Value(areaId),
+        title: title.trim(),
+        description: description.trim(),
+        category: Value(category),
+        status: Value(ComplaintStatus.open.dbValue),
+        createdAt: now,
+        updatedAt: now,
+        synced: const Value(false),
+      ),
+    );
+    await createNotification(
+      societyId: societyId,
+      title: 'New Complaint: ${title.trim()}',
+      body: description.trim(),
+      category: 'complaint',
+      entityId: id,
+    );
+    return (await (db.select(db.complaints)..where((c) => c.id.equals(id))).getSingle());
+  }
+
+  Future<List<Complaint>> getComplaints({required String societyId, String? submittedBy}) {
+    final query = db.select(db.complaints)
+      ..where((c) => c.societyId.equals(societyId));
+    if (submittedBy != null) {
+      query.where((c) => c.submittedBy.equals(submittedBy));
+    }
+    query.orderBy([(c) => OrderingTerm.desc(c.createdAt)]);
+    return query.get();
+  }
+
+  Future<void> resolveComplaint({
+    required String complaintId,
+    required ComplaintStatus status,
+    String resolutionNotes = '',
+    required String resolvedBy,
+  }) async {
+    final complaint = await (db.select(db.complaints)..where((c) => c.id.equals(complaintId))).getSingleOrNull();
+    if (complaint == null) throw StateError('Complaint not found.');
+    await (db.update(db.complaints)..where((c) => c.id.equals(complaintId))).write(
+      ComplaintsCompanion(
+        status: Value(status.dbValue),
+        resolutionNotes: Value(resolutionNotes.trim()),
+        resolvedBy: Value(resolvedBy),
+        updatedAt: Value(DateTime.now().toUtc()),
+        synced: const Value(false),
+      ),
+    );
+    await createNotification(
+      societyId: complaint.societyId,
+      userId: complaint.submittedBy,
+      title: 'Complaint ${status.label}',
+      body: 'Your complaint "${complaint.title}" is now ${status.label}. ${resolutionNotes.trim()}',
+      category: 'complaint',
+      entityId: complaintId,
+    );
+    await logAuditAction(
+      userId: resolvedBy,
+      action: 'resolve_complaint',
+      entity: 'complaint',
+      entityId: complaintId,
+      details: {'status': status.dbValue},
+    );
+  }
+
+  // ===========================================================================
+  // VERIFICATION QUEUES
+  // ===========================================================================
+
+  Future<List<House>> getHousesForVerification(String societyId) {
+    return (db.select(db.houses)
+          ..where((h) =>
+              h.societyId.equals(societyId) &
+              (h.verificationStatus.equals(HouseVerificationStatus.pending.dbValue) |
+                  h.verificationStatus.equals(HouseVerificationStatus.needsInfo.dbValue)))
+          ..orderBy([(h) => OrderingTerm.asc(h.createdAt)]))
+        .get();
+  }
+
+  // ===========================================================================
+  // PLATFORM AGGREGATIONS
+  // ===========================================================================
+
+  Future<PlatformOverviewStats> getPlatformOverview() async {
+    final societies = await getAllSocieties();
+    final users = await getAllUsers();
+    final trees = await (db.select(db.trees)..where((t) => t.deletedAt.isNull())).get();
+    final projects = await getCarbonProjects();
+    final listings = await getMarketplaceListings();
+    final purchases = await getAllPurchases();
+    final pendingRequests = await (db.select(db.treeRequests)
+          ..where((r) => r.status.equals(TreeRequestStatus.pending.dbValue)))
+        .get();
+    final openComplaints = await (db.select(db.complaints)
+          ..where((c) => c.status.equals(ComplaintStatus.open.dbValue)))
+        .get();
+
+    return PlatformOverviewStats(
+      totalSocieties: societies.length,
+      approvedSocieties: societies.where((s) => s.status == SocietyStatus.approved.dbValue).length,
+      totalUsers: users.length,
+      totalTrees: trees.length,
+      totalProjects: projects.length,
+      verifiedProjects: projects.where((p) => p.isOfficiallyVerified).length,
+      totalListings: listings.length,
+      availableCredits: listings.fold<double>(0, (sum, l) => sum + l.availableCredits),
+      totalPurchases: purchases.length,
+      totalRevenueUsd: purchases
+          .where((p) => p.status == PurchaseStatus.paid.dbValue || p.status == PurchaseStatus.retired.dbValue)
+          .fold<double>(0, (sum, p) => sum + p.totalAmountUsd),
+      pendingTreeRequests: pendingRequests.length,
+      openComplaints: openComplaints.length,
+    );
+  }
+}

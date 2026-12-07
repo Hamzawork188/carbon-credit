@@ -1,0 +1,58 @@
+# Carbon Credit Platform
+
+Flutter app for society tree-carbon measurement, verification, and carbon-credit
+marketplace workflows. Offline-first (Drift/SQLite) with optional Supabase
+Auth + Postgres sync.
+
+## Features
+
+- Role-based dashboards: Super Admin, Society Admin, Environmental Officer,
+  Resident/Owner, Carbon Credit Buyer.
+- Tree measurement and carbon calculation, house/area verification workflows,
+  campaigns, emissions, projects, and a carbon-credit marketplace.
+- Offline demo data plus live Supabase sync (narrow pulls, background warm-up).
+- Super Admin staff provisioning through a `SECURITY DEFINER` RPC (no
+  service-role key in the Flutter client) with automatic rollback.
+- Reusable password field with visibility toggle everywhere.
+- Self sign-up creates the Auth user and its `public.users` profile via trigger.
+
+## Setup
+
+1. Install Flutter (stable) and run `flutter pub get`.
+2. Copy `.env.example` to `.env` and fill in your Supabase project URL and
+   publishable key. Never commit `.env`.
+3. Apply the database schema:
+   - `supabase/schema.sql` for a fresh project, or
+   - the files under `supabase/ops/` in date order for an existing project.
+4. For self sign-up, disable **Authentication → Sign In / Providers →
+   Confirm email** in the Supabase dashboard (the app signs users in
+   immediately after sign-up).
+5. Run:
+   ```powershell
+   flutter run -d chrome
+   ```
+   or build web:
+   ```powershell
+   flutter build web
+   ```
+
+## Verification
+
+```powershell
+flutter analyze --no-pub
+flutter test --no-pub
+```
+
+Latest results: analyzer clean, 41 tests passing.
+
+## Documentation
+
+- `docs/STAFF_PROVISIONING_AND_LOGIN_PERFORMANCE.md` — staff provisioning,
+  password visibility, login timing, sign-up repair, and the seed-society /
+  cloud-UUID fix.
+
+## Security
+
+- The Supabase **secret/service-role** key is never used by the client.
+- Staff accounts are created only by a Super Admin through a server-side RPC.
+- Row Level Security limits every society to its own data.
