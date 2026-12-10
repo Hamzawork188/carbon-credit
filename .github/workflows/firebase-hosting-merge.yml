@@ -22,8 +22,13 @@ jobs:
             cp .env.example .env
           fi
       - run: flutter pub get
-      - run: flutter build web --release
-      - uses: FirebaseExtended/action-hosting-deploy@v0
+      - run: >
+          flutter build web --release
+          --dart-define=SUPABASE_URL=${{ secrets.SUPABASE_URL }}
+          --dart-define=SUPABASE_PUBLISHABLE_KEY=${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+      - name: Deploy to Firebase Hosting
+        if: ${{ secrets.SUPABASE_URL != '' && secrets.SUPABASE_PUBLISHABLE_KEY != '' }}
+        uses: FirebaseExtended/action-hosting-deploy@v0
         with:
           repoToken: ${{ secrets.GITHUB_TOKEN }}
           firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_CARBON_CREDIT_4958E }}
