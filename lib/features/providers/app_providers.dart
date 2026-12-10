@@ -195,9 +195,12 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
     }
     // Staff sign in with a username; Supabase Auth needs the mapped email.
     // Sign-up must use the typed address, never a resolved demo account.
-    var resolvedEmail = contact.contains('@')
+    final resolvedEmail = contact.contains('@')
         ? contact
         : (isSignUp ? contact : await resolveLoginEmail(contact));
+    if (!isSignUp && !contact.contains('@') && resolvedEmail == null) {
+      return 'Username not found. Enter your full email address or ensure your account username is registered in the cloud.';
+    }
     final loginEmail = resolvedEmail ?? contact;
     debugPrint('[login] resolved identifier @ ${stopwatch.elapsedMilliseconds}ms');
     try {
@@ -372,12 +375,17 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
   /// username, so prefer an exact email/local-part match, then a real password
   /// hash, then the most recently updated row.
   Future<String?> resolveLoginEmail(String contact) async {
-    final matches = await ref.read(repositoryProvider).getUsersByEmailOrPhone(contact);
-    if (matches.isNotEmpty) {
-      return _pickLoginAccount(matches, contact: contact).emailOrPhone;
-    }
     final supabase = ref.read(supabaseClientProvider);
     if (supabase != null) {
+      try {
+        final rpcResult = await supabase.rpc(
+          'resolve_login_email',
+          params: {'p_identifier': contact.trim()},
+        );
+        if (rpcResult is String && rpcResult.trim().isNotEmpty) {
+          return rpcResult.trim();
+        }
+      } catch (_) {}
       try {
         final row = await supabase
             .from('users')
@@ -387,6 +395,10 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
         final email = (row?['email'] as String?)?.trim();
         if (email != null && email.isNotEmpty) return email;
       } catch (_) {}
+    }
+    final matches = await ref.read(repositoryProvider).getUsersByEmailOrPhone(contact);
+    if (matches.isNotEmpty) {
+      return _pickLoginAccount(matches, contact: contact).emailOrPhone;
     }
     return null;
   }

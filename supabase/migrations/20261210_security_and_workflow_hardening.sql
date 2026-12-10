@@ -575,3 +575,25 @@ drop trigger if exists tr_notify_tree_request_events on public.tree_requests;
 create trigger tr_notify_tree_request_events
 after insert or update on public.tree_requests
 for each row execute function public.notify_tree_request_events();
+
+-- ============================================================================
+-- 5. SAFE ANON USERNAME -> EMAIL RESOLUTION FOR LOGIN
+-- ============================================================================
+
+create or replace function public.resolve_login_email(p_identifier text)
+returns text
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select email
+  from public.users
+  where lower(username) = lower(trim(p_identifier))
+    and status = 'active'
+    and email is not null
+  limit 1;
+$$;
+
+revoke all on function public.resolve_login_email(text) from public;
+grant execute on function public.resolve_login_email(text) to anon, authenticated;
