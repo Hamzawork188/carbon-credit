@@ -14,6 +14,7 @@ import '../../core/utils/formatters.dart';
 import '../../data/local/app_database.dart';
 import '../../data/repositories/carbon_repository_workflows.dart';
 import '../../domain/models/domain_enums.dart';
+import '../../domain/services/authorization_service.dart';
 import '../providers/app_providers.dart';
 import '../widgets/carbon_cards.dart';
 
@@ -21,7 +22,9 @@ import '../widgets/carbon_cards.dart';
 /// Totals, Estimated Credits card, Top Houses, Species Mix chart,
 /// Trees needing re-measurement, Flagged measurements review, Species editor, PDF & CSV export.
 class SocietyDashboardScreen extends ConsumerWidget {
-  const SocietyDashboardScreen({super.key});
+  const SocietyDashboardScreen({super.key, this.societyId});
+
+  final String? societyId;
 
   Future<void> _reviewHouseDialog(
     BuildContext context,
@@ -72,14 +75,27 @@ class SocietyDashboardScreen extends ConsumerWidget {
                   child: const Text('Cancel')),
               FilledButton(
                 onPressed: () async {
-                  await ref.read(repositoryProvider).reviewHouseVerification(
-                        houseId: house.id,
-                        status: status,
-                        rejectionReason: reasonCtrl.text,
-                        reviewerId: reviewerId,
+                  try {
+                    await ref.read(repositoryProvider).reviewHouseVerification(
+                          houseId: house.id,
+                          status: status,
+                          rejectionReason: reasonCtrl.text,
+                          reviewerId: reviewerId,
+                        );
+                    try {
+                      await ref
+                          .read(syncServiceProvider)
+                          .syncAll(societyId: house.societyId);
+                    } catch (_) {}
+                    ref.read(refreshCounterProvider.notifier).bump();
+                    if (ctx.mounted) Navigator.pop(ctx);
+                  } catch (e) {
+                    if (ctx.mounted) {
+                      ScaffoldMessenger.of(ctx).showSnackBar(
+                        SnackBar(content: Text('$e')),
                       );
-                  ref.read(refreshCounterProvider.notifier).bump();
-                  if (ctx.mounted) Navigator.pop(ctx);
+                    }
+                  }
                 },
                 child: const Text('Save Decision'),
               ),
@@ -367,42 +383,60 @@ class SocietyDashboardScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context);
     final session = ref.watch(sessionProvider).value;
-    final isAdmin = session?.role.isAdmin ?? false;
-    final societyAsync = ref.watch(societySummaryProvider);
+    final isPoolAdmin = session?.role.isPoolAdmin ?? false;
+    final isAdmin = !isPoolAdmin && (session?.role.isAdmin ?? false);
+    final societyAsync = societyId != null
+        ? ref.watch(societySummaryByIdProvider(societyId!))
+        : ref.watch(societySummaryProvider);
     final flaggedAsync = ref.watch(flaggedMeasurementsProvider);
     final pendingHousesAsync = ref.watch(housesPendingVerificationProvider);
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(l10n.t('dashboard')),
+        title: const Text('Group / Estate Dashboard'),
         actions: [
-          IconButton(
-            tooltip: l10n.t('exportPdf'),
-            icon: const Icon(Icons.picture_as_pdf_outlined),
-            onPressed: () => _exportSocietyPdf(context, ref),
-          ),
-          IconButton(
-            tooltip: l10n.t('exportCsv'),
-            icon: const Icon(Icons.table_view_outlined),
-            onPressed: () => _exportSocietyCsv(context, ref),
-          ),
-          IconButton(
-            tooltip: 'Export Excel Workbook (.xls)',
-            icon: const Icon(Icons.grid_on_outlined),
-            onPressed: () => _exportSocietyExcel(context, ref),
-          ),
-          if (isAdmin)
+          if (!isPoolAdmin && societyId == null) ...[
             IconButton(
-              tooltip: 'Edit Species & Growth Table',
-              icon: const Icon(Icons.forest_outlined),
-              onPressed: () => _openSpeciesEditor(context, ref),
+              tooltip: 'Sync & Refresh Requests',
+              icon: const Icon(Icons.sync),
+              onPressed: () async {
+                final sid = session?.society?.id;
+                if (sid != null) {
+                  try {
+                    await ref.read(syncServiceProvider).syncAll(societyId: sid);
+                  } catch (_) {}
+                }
+                ref.read(refreshCounterProvider.notifier).bump();
+              },
             ),
+            IconButton(
+              tooltip: l10n.t('exportPdf'),
+              icon: const Icon(Icons.picture_as_pdf_outlined),
+              onPressed: () => _exportSocietyPdf(context, ref),
+            ),
+            IconButton(
+              tooltip: l10n.t('exportCsv'),
+              icon: const Icon(Icons.table_view_outlined),
+              onPressed: () => _exportSocietyCsv(context, ref),
+            ),
+            IconButton(
+              tooltip: 'Export Excel Workbook (.xls)',
+              icon: const Icon(Icons.grid_on_outlined),
+              onPressed: () => _exportSocietyExcel(context, ref),
+            ),
+            if (isAdmin)
+              IconButton(
+                tooltip: 'Edit Species & Growth Table',
+                icon: const Icon(Icons.forest_outlined),
+                onPressed: () => _openSpeciesEditor(context, ref),
+              ),
+          ],
         ],
       ),
       body: societyAsync.when(
         data: (society) {
           if (society == null) {
-            return const Center(child: Text('No society selected.'));
+            return const Center(child: Text('No Group / Estate selected.'));
           }
           return ListView(
             padding: const EdgeInsets.all(16),
@@ -419,6 +453,89 @@ class SocietyDashboardScreen extends ConsumerWidget {
                 treeCount: society.aliveTreeCount,
               ),
               EstimatedCreditCard(creditEstimate: society.creditEstimate),
+              const SizedBox(height: 8),
+              if (AuthorizationService.canApproveHouse(
+                      session?.role ?? UserRole.resident) &&
+                  societyId == null)
+                pendingHousesAsync.when(
+                  data: (allHouses) {
+                    final waiting = allHouses
+                        .where((h) =>
+                            h.verificationStatus !=
+                            HouseVerificationStatus.approved.dbValue)
+                        .toList();
+                    if (waiting.isEmpty) return const SizedBox.shrink();
+                    return Card(
+                      color: Colors.amber.shade50,
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Pending Unit Applications (${waiting.length})',
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .titleMedium
+                                  ?.copyWith(fontWeight: FontWeight.bold),
+                            ),
+                            const SizedBox(height: 6),
+                            ...waiting.map(
+                              (h) => ListTile(
+                                contentPadding: EdgeInsets.zero,
+                                title: Text(
+                                  '${UnitType.fromDb(h.type).label} ${h.houseNo} ${h.block} • ${h.ownerName}',
+                                ),
+                                subtitle: Text(
+                                  '${HouseVerificationStatus.fromDb(h.verificationStatus).label}'
+                                  '${h.testingIdentitySkipped ? ' • Testing / Identity Not Verified' : ''}',
+                                ),
+                                trailing: Wrap(
+                                  spacing: 6,
+                                  children: [
+                                    FilledButton(
+                                      onPressed: () async {
+                                        await ref
+                                            .read(repositoryProvider)
+                                            .reviewHouseVerification(
+                                              houseId: h.id,
+                                              status: HouseVerificationStatus
+                                                  .approved,
+                                              reviewerId: session!.user!.id,
+                                            );
+                                        try {
+                                          await ref
+                                              .read(syncServiceProvider)
+                                              .syncAll(societyId: h.societyId);
+                                        } catch (_) {}
+                                        ref
+                                            .read(
+                                                refreshCounterProvider.notifier)
+                                            .bump();
+                                      },
+                                      child: const Text('Approve'),
+                                    ),
+                                    OutlinedButton(
+                                      onPressed: () => _reviewHouseDialog(
+                                        context,
+                                        ref,
+                                        h,
+                                        session!.user!.id,
+                                      ),
+                                      child: const Text('Review'),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                  loading: () => const SizedBox.shrink(),
+                  error: (_, _) => const SizedBox.shrink(),
+                ),
               const SizedBox(height: 8),
               Card(
                 child: Padding(
@@ -491,7 +608,7 @@ class SocietyDashboardScreen extends ConsumerWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Top Houses by CO₂e Stock',
+                        'Units in Group / Estate (${society.topHouses.length})',
                         style: Theme.of(context)
                             .textTheme
                             .titleMedium
@@ -499,13 +616,24 @@ class SocietyDashboardScreen extends ConsumerWidget {
                       ),
                       const SizedBox(height: 8),
                       if (society.topHouses.isEmpty)
-                        const Text('No houses recorded yet.')
+                        const Text('No units recorded yet.')
                       else
-                        ...society.topHouses.take(10).map(
+                        ...society.topHouses.map(
                               (h) => ListTile(
                                 contentPadding: EdgeInsets.zero,
-                                title: Text('${h.displayName} (${h.ownerName})'),
-                                subtitle: Text('${h.aliveTreeCount} alive trees'),
+                                leading: Icon(
+                                  h.type == UnitType.factory
+                                      ? Icons.factory_outlined
+                                      : Icons.home_outlined,
+                                  color: AppTheme.forestPrimary,
+                                ),
+                                title: Text(
+                                    '${h.displayName} (${h.type.label}) • ${h.ownerName}'),
+                                subtitle: Text(
+                                  '${h.aliveTreeCount} alive trees • '
+                                  'Capture: ${AppFormatters.tonnes(h.annualCaptureTonnes)}/yr'
+                                  '${h.creditEstimate != null ? ' • Est. ${h.creditEstimate!.estimatedCredits.toStringAsFixed(3)} credits/yr' : ''}',
+                                ),
                                 trailing: Text(
                                   AppFormatters.kg(h.stockCo2eKg),
                                   style: const TextStyle(

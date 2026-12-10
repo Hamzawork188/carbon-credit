@@ -61,6 +61,7 @@ void main() {
       houseNo: '10',
       block: 'A',
       ownerName: 'Ayesha',
+      verificationStatus: HouseVerificationStatus.approved,
       userId: user.id,
     );
     final house2 = await repo.createHouse(
@@ -68,6 +69,7 @@ void main() {
       houseNo: '11',
       block: 'A',
       ownerName: 'Bilal',
+      verificationStatus: HouseVerificationStatus.approved,
       userId: user.id,
     );
 

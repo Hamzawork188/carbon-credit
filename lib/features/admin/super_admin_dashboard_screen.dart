@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../core/utils/formatters.dart';
 import '../../data/local/app_database.dart';
@@ -144,10 +145,129 @@ class _PlatformOverviewTab extends ConsumerWidget {
     }
   }
 
+  Future<void> _createPoolDialog(
+      BuildContext context, WidgetRef ref, String actorId) async {
+    final nameCtrl = TextEditingController();
+    final regionCtrl = TextEditingController();
+    final countryCtrl = TextEditingController(text: 'Pakistan');
+    try {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Create Carbon Pool'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: nameCtrl,
+                decoration: const InputDecoration(labelText: 'Pool Name *'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: regionCtrl,
+                decoration: const InputDecoration(labelText: 'Region'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: countryCtrl,
+                decoration: const InputDecoration(labelText: 'Country'),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Cancel')),
+            FilledButton(
+              onPressed: () async {
+                if (nameCtrl.text.trim().isEmpty) return;
+                final created = await ref.read(repositoryProvider).createPool(
+                      name: nameCtrl.text,
+                      region: regionCtrl.text,
+                      country: countryCtrl.text.trim().isEmpty
+                          ? 'Pakistan'
+                          : countryCtrl.text,
+                      actorId: actorId,
+                    );
+                try {
+                  await ref.read(syncServiceProvider).syncAll();
+                } catch (_) {}
+                ref.read(refreshCounterProvider.notifier).bump();
+                if (ctx.mounted) Navigator.pop(ctx);
+                if (context.mounted) {
+                  context.push('/pool/${created.id}');
+                }
+              },
+              child: const Text('Create'),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      nameCtrl.dispose();
+      regionCtrl.dispose();
+      countryCtrl.dispose();
+    }
+  }
+
+  Future<void> _assignPoolDialog(
+    BuildContext context,
+    WidgetRef ref,
+    Society soc,
+    List<Pool> pools,
+    String actorId,
+  ) async {
+    var selectedPoolId = soc.poolId;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: Text('Assign Pool for ${soc.name}'),
+          content: DropdownButtonFormField<String?>(
+            initialValue: selectedPoolId,
+            decoration: const InputDecoration(labelText: 'Pool'),
+            items: [
+              const DropdownMenuItem<String?>(
+                value: null,
+                child: Text('No Pool'),
+              ),
+              ...pools.map(
+                (p) => DropdownMenuItem<String?>(
+                  value: p.id,
+                  child: Text(p.name),
+                ),
+              ),
+            ],
+            onChanged: (v) => setLocal(() => selectedPoolId = v),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () async {
+                await ref.read(repositoryProvider).assignSocietyToPool(
+                      societyId: soc.id,
+                      poolId: selectedPoolId,
+                      actorId: actorId,
+                    );
+                ref.read(refreshCounterProvider.notifier).bump();
+                if (ctx.mounted) Navigator.pop(ctx);
+              },
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final statsAsync = ref.watch(platformOverviewProvider);
     final societiesAsync = ref.watch(allSocietiesProvider);
+    final poolsAsync = ref.watch(allPoolsProvider);
     final session = ref.watch(sessionProvider).value;
     final actorId = session?.user?.id ?? 'super_admin';
 
@@ -193,7 +313,60 @@ class _PlatformOverviewTab extends ConsumerWidget {
           children: [
             Expanded(
               child: Text(
-                'Registered Housing Societies',
+                'Carbon Pools',
+                style: Theme.of(context)
+                    .textTheme
+                    .titleMedium
+                    ?.copyWith(fontWeight: FontWeight.bold),
+              ),
+            ),
+            FilledButton.icon(
+              onPressed: () => _createPoolDialog(context, ref, actorId),
+              icon: const Icon(Icons.add),
+              label: const Text('New Pool'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        poolsAsync.when(
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error: (e, _) => Text('Error: $e'),
+          data: (pools) {
+            if (pools.isEmpty) {
+              return const Card(
+                child: Padding(
+                  padding: EdgeInsets.all(16),
+                  child: Text('No pools created yet.'),
+                ),
+              );
+            }
+            return Column(
+              children: pools
+                  .map(
+                    (pool) => Card(
+                      child: ListTile(
+                        leading: const Icon(Icons.workspaces_outlined),
+                        title: Text(pool.name),
+                        subtitle: Text(
+                          pool.region.isEmpty
+                              ? pool.country
+                              : '${pool.region}, ${pool.country}',
+                        ),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => context.push('/pool/${pool.id}'),
+                      ),
+                    ),
+                  )
+                  .toList(),
+            );
+          },
+        ),
+        const SizedBox(height: 16),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Registered Groups / Estates',
                 style: Theme.of(context)
                     .textTheme
                     .titleMedium
@@ -236,21 +409,37 @@ class _PlatformOverviewTab extends ConsumerWidget {
                     title: Text('${soc.name} (${soc.city})'),
                     subtitle:
                         Text('Invite Code: ${soc.inviteCode} • Status: ${st.label}'),
-                    trailing: PopupMenuButton<SocietyStatus>(
-                      onSelected: (next) async {
-                        await ref.read(repositoryProvider).updateSocietyStatus(
-                              societyId: soc.id,
-                              status: next,
-                              actorId: actorId,
-                            );
-                        ref.read(refreshCounterProvider.notifier).bump();
-                      },
-                      itemBuilder: (_) => SocietyStatus.values
-                          .map((v) => PopupMenuItem(
-                                value: v,
-                                child: Text('Set ${v.label}'),
-                              ))
-                          .toList(),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: 'Assign Pool',
+                          icon: const Icon(Icons.workspaces_outlined),
+                          onPressed: () => _assignPoolDialog(
+                            context,
+                            ref,
+                            soc,
+                            poolsAsync.value ?? const [],
+                            actorId,
+                          ),
+                        ),
+                        PopupMenuButton<SocietyStatus>(
+                          onSelected: (next) async {
+                            await ref.read(repositoryProvider).updateSocietyStatus(
+                                  societyId: soc.id,
+                                  status: next,
+                                  actorId: actorId,
+                                );
+                            ref.read(refreshCounterProvider.notifier).bump();
+                          },
+                          itemBuilder: (_) => SocietyStatus.values
+                              .map((v) => PopupMenuItem(
+                                    value: v,
+                                    child: Text('Set ${v.label}'),
+                                  ))
+                              .toList(),
+                        ),
+                      ],
                     ),
                   ),
                 );

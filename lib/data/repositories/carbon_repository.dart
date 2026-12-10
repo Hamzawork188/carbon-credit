@@ -4,9 +4,11 @@ import 'package:drift/drift.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/constants/app_constants.dart';
+import '../../domain/aggregation.dart';
 import '../../domain/models/carbon_calculation.dart';
 import '../../domain/models/domain_enums.dart';
 import '../../domain/models/tree_summary.dart';
+import '../../domain/services/authorization_service.dart';
 import '../../domain/services/carbon_calculator.dart';
 import '../local/app_database.dart';
 
@@ -207,6 +209,7 @@ class CarbonRepository {
     String? phone,
     required UserRole role,
     String? societyId,
+    String? poolId,
     UserAccountStatus? status,
     bool? emailVerified,
     String? organizationName,
@@ -228,6 +231,7 @@ class CarbonRepository {
       phone: Value(phone ?? existing?.phone ?? ''),
       role: Value(role.dbValue),
       societyId: Value(societyId),
+      poolId: Value(poolId ?? existing?.poolId),
       status: Value(
         (status ??
                 (existing != null
@@ -260,11 +264,118 @@ class CarbonRepository {
     return (await getUserById(id))!;
   }
 
+  Future<Pool> createPool({
+    required String name,
+    String region = '',
+    String country = 'Pakistan',
+    required String actorId,
+  }) async {
+    final actor = await getUserById(actorId);
+    if (actor == null ||
+        UserRole.fromDb(actor.role) != UserRole.superAdmin) {
+      throw StateError('Only Super Admin can create a pool.');
+    }
+
+    final now = DateTime.now().toUtc();
+    final id = _uuid.v4();
+    await db.into(db.pools).insert(
+          PoolsCompanion.insert(
+            id: id,
+            name: name.trim(),
+            region: Value(region.trim()),
+            country: Value(country.trim()),
+            createdAt: now,
+            updatedAt: now,
+            synced: const Value(false),
+          ),
+        );
+
+    await _logAudit(
+      userId: actorId,
+      action: 'create_pool',
+      entity: 'pool',
+      entityId: id,
+      details: {'name': name, 'region': region, 'country': country},
+    );
+
+    return (await (db.select(db.pools)..where((t) => t.id.equals(id)))
+        .getSingle());
+  }
+
+  Future<Pool?> getPool(String id) {
+    return (db.select(db.pools)..where((t) => t.id.equals(id)))
+        .getSingleOrNull();
+  }
+
+  Future<List<Pool>> getAllPools() => db.select(db.pools).get();
+
+  Future<List<Society>> getSocietiesInPool(String poolId) {
+    return (db.select(db.societies)
+          ..where((t) => t.poolId.equals(poolId))
+          ..orderBy([(t) => OrderingTerm.asc(t.name)]))
+        .get();
+  }
+
+  Future<void> assignSocietyToPool({
+    required String societyId,
+    String? poolId,
+    required String actorId,
+  }) async {
+    final actor = await getUserById(actorId);
+    if (actor == null ||
+        UserRole.fromDb(actor.role) != UserRole.superAdmin) {
+      throw StateError('Only Super Admin can assign groups to pools.');
+    }
+    await (db.update(db.societies)..where((t) => t.id.equals(societyId))).write(
+      SocietiesCompanion(
+        poolId: Value(poolId),
+        updatedAt: Value(DateTime.now().toUtc()),
+        synced: const Value(false),
+      ),
+    );
+    await _logAudit(
+      userId: actorId,
+      action: 'assign_society_pool',
+      entity: 'society',
+      entityId: societyId,
+      details: {'poolId': poolId},
+    );
+  }
+
+  Future<void> assignSocietiesToPool({
+    required List<String> societyIds,
+    required String poolId,
+    required String actorId,
+  }) async {
+    final actor = await getUserById(actorId);
+    if (actor == null ||
+        UserRole.fromDb(actor.role) != UserRole.superAdmin) {
+      throw StateError('Only Super Admin can assign groups to pools.');
+    }
+    if (societyIds.isEmpty) return;
+    final now = DateTime.now().toUtc();
+    await (db.update(db.societies)..where((t) => t.id.isIn(societyIds))).write(
+      SocietiesCompanion(
+        poolId: Value(poolId),
+        updatedAt: Value(now),
+        synced: const Value(false),
+      ),
+    );
+    await _logAudit(
+      userId: actorId,
+      action: 'assign_societies_pool',
+      entity: 'pool',
+      entityId: poolId,
+      details: {'societyIds': societyIds},
+    );
+  }
+
   Future<Society> createSociety({
     required String name,
     required String city,
     String country = 'Pakistan',
     String? inviteCode,
+    String? poolId,
     required String actorId,
   }) async {
     final actor = await getUserById(actorId);
@@ -279,6 +390,7 @@ class CarbonRepository {
     await db.into(db.societies).insert(
           SocietiesCompanion.insert(
             id: id,
+            poolId: Value(poolId),
             name: name.trim(),
             city: city.trim(),
             country: Value(country.trim()),
@@ -344,6 +456,7 @@ class CarbonRepository {
     String streetNo = '',
     String propertyAddress = '',
     required String ownerName,
+    UnitType type = UnitType.home,
     PropertyOwnershipStatus ownershipStatus = PropertyOwnershipStatus.owner,
     HouseVerificationStatus verificationStatus =
         HouseVerificationStatus.pending, // Default to pending (Section 5)
@@ -351,6 +464,32 @@ class CarbonRepository {
     required String userId,
     bool linkCreator = true,
   }) async {
+    final actor = await getUserById(userId);
+    final actorRole = actor != null ? UserRole.fromDb(actor.role) : null;
+    if (actorRole != null &&
+        !AuthorizationService.canSubmitHouseApplication(actorRole)) {
+      throw StateError('${actorRole.label} cannot submit house applications.');
+    }
+    final effectiveVerification = (actorRole != null &&
+            !AuthorizationService.canApproveHouse(actorRole))
+        ? HouseVerificationStatus.pending
+        : verificationStatus;
+
+    final existingHouses = await getHousesInSociety(societyId);
+    final normNo = houseNo.trim().toUpperCase();
+    final normBlock = block.trim().toUpperCase();
+    final duplicate = existingHouses.any(
+      (h) =>
+          h.houseNo.trim().toUpperCase() == normNo &&
+          h.block.trim().toUpperCase() == normBlock &&
+          h.verificationStatus != HouseVerificationStatus.rejected.dbValue,
+    );
+    if (duplicate) {
+      throw StateError(
+        'A unit with this number and block already exists or is pending in this group.',
+      );
+    }
+
     final now = DateTime.now().toUtc();
     final id = _uuid.v4();
     await db.into(db.houses).insert(
@@ -362,8 +501,9 @@ class CarbonRepository {
             streetNo: Value(streetNo.trim()),
             propertyAddress: Value(propertyAddress.trim()),
             ownerName: ownerName.trim(),
+            type: Value(type.dbValue),
             ownershipStatus: Value(ownershipStatus.dbValue),
-            verificationStatus: Value(verificationStatus.dbValue),
+            verificationStatus: Value(effectiveVerification.dbValue),
             testingIdentitySkipped: Value(testingIdentitySkipped),
             createdBy: Value(userId),
             createdAt: now,
@@ -371,23 +511,47 @@ class CarbonRepository {
             synced: const Value(false),
           ),
         );
-    if (linkCreator) {
+    if (linkCreator && effectiveVerification == HouseVerificationStatus.approved) {
       await linkUserToHouse(houseId: id, userId: userId);
     }
-    if (verificationStatus == HouseVerificationStatus.pending) {
+    if (effectiveVerification == HouseVerificationStatus.pending) {
       await db.into(db.notifications).insert(
             NotificationsCompanion.insert(
               id: _uuid.v4(),
+              userId: Value(userId),
               societyId: Value(societyId),
-              title: 'New House Verification Request',
+              title: 'Unit Application Submitted',
               body:
-                  'House $houseNo ${block.isNotEmpty ? '($block) ' : ''}submitted by $ownerName awaiting Society Admin approval.',
+                  'Unit $houseNo ${block.isNotEmpty ? '($block) ' : ''}has been submitted and is awaiting Group / Estate Admin approval.',
               category: const Value('house_verification'),
               entityId: Value(id),
               createdAt: now,
               synced: const Value(false),
             ),
           );
+      final admins = await (db.select(db.users)
+            ..where((u) =>
+                u.societyId.equals(societyId) &
+                u.role.equals(UserRole.societyAdmin.dbValue) &
+                u.status.equals(UserAccountStatus.active.dbValue)))
+          .get();
+      for (final admin in admins) {
+        if (admin.id == userId) continue;
+        await db.into(db.notifications).insert(
+              NotificationsCompanion.insert(
+                id: _uuid.v4(),
+                userId: Value(admin.id),
+                societyId: Value(societyId),
+                title: 'New Unit Verification Request',
+                body:
+                    'Unit $houseNo ${block.isNotEmpty ? '($block) ' : ''}submitted by $ownerName awaits your approval.',
+                category: const Value('house_verification'),
+                entityId: Value(id),
+                createdAt: now,
+                synced: const Value(false),
+              ),
+            );
+      }
     }
     await _logAudit(
       userId: userId,
@@ -397,7 +561,7 @@ class CarbonRepository {
       details: {
         'houseNo': houseNo,
         'block': block,
-        'verificationStatus': verificationStatus.dbValue,
+        'verificationStatus': effectiveVerification.dbValue,
       },
     );
     return (await (db.select(db.houses)..where((t) => t.id.equals(id)))
@@ -435,11 +599,15 @@ class CarbonRepository {
           ..where((t) => t.userId.equals(userId)))
         .get();
     final houseIds = memberRows.map((e) => e.houseId).toSet();
-    if (houseIds.isEmpty) return [];
 
     return (db.select(db.houses)
           ..where(
-            (t) => t.societyId.equals(societyId) & t.id.isIn(houseIds),
+            (t) =>
+                t.societyId.equals(societyId) &
+                (t.createdBy.equals(userId) |
+                    (houseIds.isEmpty
+                        ? const Constant(false)
+                        : t.id.isIn(houseIds))),
           )
           ..orderBy([(t) => OrderingTerm.asc(t.houseNo)]))
         .get();
@@ -472,11 +640,14 @@ class CarbonRepository {
   }) async {
     final actor = await getUserById(createdBy);
     final actorRole = actor != null ? UserRole.fromDb(actor.role) : null;
-    final effectiveVerification = actorRole == UserRole.resident
-        ? TreeVerificationStatus.pending
-        : verificationStatus;
-    final effectiveVerifiedBy =
-        actorRole == UserRole.resident ? null : verifiedBy;
+    if (actorRole != null &&
+        !AuthorizationService.canAddInventoryTreeDirectly(actorRole)) {
+      throw StateError(
+        'Residents must submit a tree request for officer verification.',
+      );
+    }
+    final effectiveVerification = verificationStatus;
+    final effectiveVerifiedBy = verifiedBy;
 
     // Enforce separation: public trees attach to society/park, private trees to house.
     final effectiveHouseId =
@@ -649,13 +820,20 @@ class CarbonRepository {
     String? verifiedBy,
     required String createdBy,
   }) async {
+    final actor = await getUserById(createdBy);
+    if (actor != null &&
+        !AuthorizationService.canRecordOfficialMeasurement(
+            UserRole.fromDb(actor.role))) {
+      throw StateError(
+        'Only Environmental Officers or Admins can record official measurements.',
+      );
+    }
     final tree = await getTree(treeId);
     if (tree == null) {
       throw StateError('Tree $treeId not found');
     }
 
-    final actor = await getUserById(createdBy);
-    final actorRole = actor != null ? UserRole.fromDb(actor.role) : null;
+    final actorRole = UserRole.fromDb(actor?.role ?? UserRole.resident.dbValue);
     if (verifiedBy != null && actorRole == UserRole.resident) {
       throw StateError('Residents cannot mark measurements as verified.');
     }
@@ -909,15 +1087,7 @@ class CarbonRepository {
     List<TreeSummary> treeSummaries,
     CarbonParameters params,
   ) {
-    final aliveTrees =
-        treeSummaries.where((t) => t.status == TreeStatus.alive).toList();
-    final stockKg = aliveTrees.fold<double>(0, (s, t) => s + t.stockCo2eKg);
-    final fluxKg = aliveTrees.fold<double>(0, (s, t) => s + t.annualCaptureKg);
-    final stockTonnes = stockKg / 1000.0;
-    final fluxTonnes = fluxKg / 1000.0;
-    final hasModelled = aliveTrees.any((t) => t.annualFlux.isModelled);
-
-    return HouseSummary(
+    return CarbonAggregation.aggregateUnit(
       houseId: house.id,
       societyId: house.societyId,
       houseNo: house.houseNo,
@@ -925,23 +1095,14 @@ class CarbonRepository {
       streetNo: house.streetNo,
       propertyAddress: house.propertyAddress,
       ownerName: house.ownerName,
+      type: UnitType.fromDb(house.type),
       ownershipStatus: PropertyOwnershipStatus.fromDb(house.ownershipStatus),
       verificationStatus:
           HouseVerificationStatus.fromDb(house.verificationStatus),
       rejectionReason: house.rejectionReason,
       testingIdentitySkipped: house.testingIdentitySkipped,
-      aliveTreeCount: aliveTrees.length,
-      totalTreeCount: treeSummaries.length,
-      stockCo2eKg: stockKg,
-      stockCo2eTonnes: stockTonnes,
-      stockRangeTonnes: CarbonEstimateRange.fromValue(
-        stockTonnes,
-        params.uncertaintyPercent,
-      ),
-      annualCaptureKg: fluxKg,
-      annualCaptureTonnes: fluxTonnes,
-      hasModelledFlux: hasModelled,
       trees: treeSummaries,
+      parameters: params,
     );
   }
 
@@ -955,7 +1116,11 @@ class CarbonRepository {
     final speciesMap = {for (final s in speciesList) s.id: s};
     final growthMap = await getGrowthRateMap();
 
-    final houses = await getHousesInSociety(societyId);
+    final allHouses = await getHousesInSociety(societyId);
+    final houses = allHouses
+        .where((h) =>
+            h.verificationStatus == HouseVerificationStatus.approved.dbValue)
+        .toList();
     final houseIds = houses.map((h) => h.id).toList();
 
     final trees = await (db.select(db.trees)
@@ -1021,40 +1186,11 @@ class CarbonRepository {
         )
         .toList();
 
-    final houseStockKg =
-        houseSummaries.fold<double>(0, (s, h) => s + h.stockCo2eKg);
-    final publicStockKg = publicTrees.fold<double>(0, (s, t) => s + t.stockCo2eKg);
-    final stockKg = houseStockKg + publicStockKg;
-
-    final houseFluxKg =
-        houseSummaries.fold<double>(0, (s, h) => s + h.annualCaptureKg);
-    final publicFluxKg = publicTrees.fold<double>(0, (s, t) => s + t.annualCaptureKg);
-    final fluxKg = houseFluxKg + publicFluxKg;
-
-    final stockTonnes = stockKg / 1000.0;
-    final fluxTonnes = fluxKg / 1000.0;
-    final aliveTrees =
-        houseSummaries.fold<int>(0, (s, h) => s + h.aliveTreeCount) + 
-        publicTrees.where((t) => t.status == TreeStatus.alive).length;
-    final hasModelled = houseSummaries.any((h) => h.hasModelledFlux) || 
-                       publicTrees.any((t) => t.annualFlux.isModelled);
-
-    final topHouses = [...houseSummaries]
-      ..sort((a, b) => b.stockCo2eKg.compareTo(a.stockCo2eKg));
-
-    final calculator = CarbonCalculator(parameters: params);
-    final creditEstimate = calculator.estimateCredits(
-      annualCaptureTonnes: fluxTonnes,
-      bufferPercent: params.bufferPercent,
-    );
-
     final emissions = await (db.select(db.emissionRecords)
           ..where((e) => e.societyId.equals(societyId)))
         .get();
     final annualEmissionsKg =
         emissions.fold<double>(0, (sum, e) => sum + e.co2eKg);
-    final annualEmissionsTonnes = annualEmissionsKg / 1000.0;
-    final netEmissionsTonnes = annualEmissionsTonnes - fluxTonnes;
 
     final pendingReqRows = await (db.select(db.treeRequests)
           ..where((r) =>
@@ -1077,36 +1213,46 @@ class CarbonRepository {
             t.ownershipType == TreeOwnershipType.privateResident.dbValue)
         .length;
 
-    return SocietySummary(
+    return CarbonAggregation.aggregateGroup(
       societyId: society.id,
       name: society.name,
       city: society.city,
       country: society.country,
       inviteCode: society.inviteCode,
+      poolId: society.poolId,
       status: SocietyStatus.fromDb(society.status),
-      houseCount: houses.length,
-      aliveTreeCount: aliveTrees,
-      stockCo2eKg: stockKg,
-      stockCo2eTonnes: stockTonnes,
-      stockRangeTonnes: CarbonEstimateRange.fromValue(
-        stockTonnes,
-        params.uncertaintyPercent,
-      ),
-      annualCaptureKg: fluxKg,
-      annualCaptureTonnes: fluxTonnes,
-      annualEmissionsKg: annualEmissionsKg,
-      annualEmissionsTonnes: annualEmissionsTonnes,
-      netEmissionsTonnes: netEmissionsTonnes,
-      hasModelledFlux: hasModelled,
-      creditEstimate: creditEstimate,
-      topHouses: topHouses,
+      units: houseSummaries,
+      publicTrees: publicTrees,
       speciesMix: speciesMix,
       treesNeedingRemeasurement: remeasure,
       flaggedMeasurementsCount: flaggedCount,
+      annualEmissionsKg: annualEmissionsKg,
       publicTreeCount: publicCount,
       privateTreeCount: privateCount,
       pendingRequestsCount: pendingReqRows.length,
       openComplaintsCount: openCompRows.length,
+      parameters: params,
+    );
+  }
+
+  /// Aggregates all groups (societies) belonging to [poolId].
+  Future<PoolSummary> getPoolSummary(String poolId) async {
+    final pool = await getPool(poolId);
+    if (pool == null) throw StateError('Pool $poolId not found');
+
+    final params = await getCarbonParameters();
+    final societies = await getSocietiesInPool(poolId);
+    final groups = await Future.wait(
+      societies.map((s) => getSocietySummary(s.id)),
+    );
+
+    return CarbonAggregation.aggregatePool(
+      poolId: pool.id,
+      name: pool.name,
+      region: pool.region,
+      country: pool.country,
+      groups: groups,
+      parameters: params,
     );
   }
 
@@ -1145,6 +1291,7 @@ class CarbonRepository {
             streetNo: '',
             propertyAddress: '',
             ownerName: 'Society Green Area',
+            type: 'home',
             ownershipStatus: 'owner',
             verificationStatus: 'approved',
             testingIdentitySkipped: false,

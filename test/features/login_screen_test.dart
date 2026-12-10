@@ -26,31 +26,24 @@ void main() {
     return db;
   }
 
-  testWidgets('LoginScreen starts in Sign In mode', (WidgetTester tester) async {
-    await pumpApp(tester);
-
-    // The toggle offers sign-up, which means the current form is sign-in.
-    expect(find.text('New Resident / Buyer? Sign Up'), findsOneWidget);
-    expect(find.text('Already registered? Sign In'), findsNothing);
-    // Sign-in does not ask for a full name.
-    expect(find.text('Full Name *'), findsNothing);
-    // The offline demo hint is shown for the identifier field.
-    expect(
-      find.text('superadmin / admin / officer / resident / buyer'),
-      findsOneWidget,
-    );
-  });
-
-  testWidgets('LoginScreen signs up via Offline mode when Supabase is absent',
+  testWidgets('LoginScreen starts in Sign In mode without demo or offline options',
       (WidgetTester tester) async {
     await pumpApp(tester);
 
-    await tester.tap(find.text('New Resident / Buyer? Sign Up'));
-    await tester.pumpAndSettle();
+    expect(find.text('New Resident / Buyer? Sign Up'), findsOneWidget);
+    expect(find.text('Already registered? Sign In'), findsNothing);
+    expect(find.text('Full Name *'), findsNothing);
+    expect(find.text('Offline'), findsNothing);
+    expect(find.textContaining('demo accounts'), findsNothing);
+  });
+
+  testWidgets('LoginScreen blocks sign-in when Supabase cloud is not configured',
+      (WidgetTester tester) async {
+    await pumpApp(tester);
 
     final fields = find.byType(TextFormField);
-    await tester.enterText(fields.at(0), 'Ali Khan');
-    await tester.enterText(fields.at(1), 'ali@society.pk');
+    await tester.enterText(fields.at(0), 'ali@society.pk');
+    await tester.enterText(fields.at(1), 'Secret@123');
 
     final continueBtn = find.widgetWithText(ElevatedButton, 'Continue');
     await tester.ensureVisible(continueBtn);
@@ -58,7 +51,6 @@ void main() {
     await tester.tap(continueBtn);
     await tester.pumpAndSettle();
 
-    // After offline sign-up, user is routed to SocietyOnboardingScreen.
-    expect(find.text('Join or Create Society'), findsOneWidget);
+    expect(find.text('Cloud authentication is not configured.'), findsOneWidget);
   });
 }

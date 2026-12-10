@@ -114,11 +114,13 @@ final refreshCounterProvider = NotifierProvider<RefreshNotifier, int>(RefreshNot
 // --- Auth & Session Management ---
 
 class SessionState {
-  const SessionState({this.user, this.society});
+  const SessionState({this.user, this.society, this.pool});
   final User? user;
   final Society? society;
+  final Pool? pool;
   bool get isAuthenticated => user != null;
   bool get hasSociety => society != null;
+  bool get hasPool => pool != null;
   UserRole get role => user != null ? UserRole.fromDb(user!.role) : UserRole.resident;
 }
 
@@ -155,12 +157,18 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
     if (user?.societyId != null) {
       society = await repo.getSociety(user!.societyId!);
     }
+    Pool? pool;
+    if (user?.poolId != null) {
+      pool = await repo.getPool(user!.poolId!);
+    } else if (society?.poolId != null) {
+      pool = await repo.getPool(society!.poolId!);
+    }
     debugPrint('[session] restored in ${stopwatch.elapsedMilliseconds}ms');
 
     if (authUser != null) {
       unawaited(syncService.pullUserProfileAndSociety(authUser.id));
     }
-    return SessionState(user: user, society: society);
+    return SessionState(user: user, society: society, pool: pool);
   }
 
   Future<String?> signInWithSupabaseEmail({
@@ -187,18 +195,19 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
     }
     // Staff sign in with a username; Supabase Auth needs the mapped email.
     // Sign-up must use the typed address, never a resolved demo account.
-    final resolvedEmail = contact.contains('@')
+    var resolvedEmail = contact.contains('@')
         ? contact
-        : (isSignUp ? contact : await resolveLoginEmail(contact) ?? contact);
+        : (isSignUp ? contact : await resolveLoginEmail(contact));
+    final loginEmail = resolvedEmail ?? contact;
     debugPrint('[login] resolved identifier @ ${stopwatch.elapsedMilliseconds}ms');
     try {
       final response = isSignUp
           ? await supabase.auth.signUp(
-              email: resolvedEmail,
+              email: loginEmail,
               password: password,
               data: {'name': name.trim(), 'role': role.dbValue, 'phone': phone.trim()},
             )
-          : await supabase.auth.signInWithPassword(email: resolvedEmail, password: password);
+          : await supabase.auth.signInWithPassword(email: loginEmail, password: password);
       debugPrint('[login] supabase.auth @ ${stopwatch.elapsedMilliseconds}ms');
 
       if (response.user == null) return 'Auth failed.';
@@ -206,7 +215,7 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
       return await _completeCloudLogin(
         authUserId: response.user!.id,
         fallbackName: name,
-        contact: resolvedEmail,
+        contact: loginEmail,
         fallbackRole: role,
         phone: phone,
         buyerType: buyerType,
@@ -319,8 +328,15 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
     await prefs.setString(_activeUserKey, user.id);
     final society = user.societyId != null ? await repo.getSociety(user.societyId!) : null;
 
+    Pool? pool;
+    if (user.poolId != null) {
+      pool = await repo.getPool(user.poolId!);
+    } else if (society?.poolId != null) {
+      pool = await repo.getPool(society!.poolId!);
+    }
+
     // Hand control back to the UI as soon as the session is usable.
-    state = AsyncData(SessionState(user: user, society: society));
+    state = AsyncData(SessionState(user: user, society: society, pool: pool));
     debugPrint('[login] session ready (blocking) @ ${stopwatch.elapsedMilliseconds}ms');
 
     // Catalogs, trees, measurements and notifications warm in the background.
@@ -357,8 +373,22 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
   /// hash, then the most recently updated row.
   Future<String?> resolveLoginEmail(String contact) async {
     final matches = await ref.read(repositoryProvider).getUsersByEmailOrPhone(contact);
-    if (matches.isEmpty) return null;
-    return _pickLoginAccount(matches, contact: contact).emailOrPhone;
+    if (matches.isNotEmpty) {
+      return _pickLoginAccount(matches, contact: contact).emailOrPhone;
+    }
+    final supabase = ref.read(supabaseClientProvider);
+    if (supabase != null) {
+      try {
+        final row = await supabase
+            .from('users')
+            .select('email')
+            .eq('username', contact.trim().toLowerCase())
+            .maybeSingle();
+        final email = (row?['email'] as String?)?.trim();
+        if (email != null && email.isNotEmpty) return email;
+      } catch (_) {}
+    }
+    return null;
   }
 
   User _pickLoginAccount(List<User> matches, {required String contact, String? password}) {
@@ -412,9 +442,15 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
         return 'Incorrect password.';
       }
       await prefs.setString(_activeUserKey, signedIn.id);
+      final society = signedIn.societyId != null
+          ? await repo.getSociety(signedIn.societyId!)
+          : null;
+      final poolId = signedIn.poolId ?? society?.poolId;
+      final pool = poolId != null ? await repo.getPool(poolId) : null;
       state = AsyncData(SessionState(
         user: signedIn,
-        society: signedIn.societyId != null ? await repo.getSociety(signedIn.societyId!) : null,
+        society: society,
+        pool: pool,
       ));
       ref.read(refreshCounterProvider.notifier).bump();
       debugPrint('[login] offline sign-in @ ${stopwatch.elapsedMilliseconds}ms');
@@ -710,6 +746,27 @@ final societySummaryProvider = FutureProvider<SocietySummary?>((ref) async {
   final session = await ref.watch(sessionProvider.future);
   if (session.society == null) return null;
   return ref.watch(repositoryProvider).getSocietySummary(session.society!.id);
+});
+final societySummaryByIdProvider =
+    FutureProvider.family<SocietySummary, String>((ref, societyId) {
+  ref.watch(refreshCounterProvider);
+  return ref.watch(repositoryProvider).getSocietySummary(societyId);
+});
+final poolSummaryProvider = FutureProvider<PoolSummary?>((ref) async {
+  ref.watch(refreshCounterProvider);
+  final session = await ref.watch(sessionProvider.future);
+  final poolId = session.user?.poolId ?? session.pool?.id;
+  if (poolId == null) return null;
+  return ref.watch(repositoryProvider).getPoolSummary(poolId);
+});
+final poolSummaryByIdProvider =
+    FutureProvider.family<PoolSummary, String>((ref, poolId) {
+  ref.watch(refreshCounterProvider);
+  return ref.watch(repositoryProvider).getPoolSummary(poolId);
+});
+final allPoolsProvider = FutureProvider<List<Pool>>((ref) {
+  ref.watch(refreshCounterProvider);
+  return ref.watch(repositoryProvider).getAllPools();
 });
 final flaggedMeasurementsProvider = FutureProvider<List<FlaggedMeasurementItem>>((ref) async {
   ref.watch(refreshCounterProvider);

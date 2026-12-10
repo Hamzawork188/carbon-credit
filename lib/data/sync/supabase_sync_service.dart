@@ -83,7 +83,7 @@ class SupabaseSyncService {
     try {
       final userRow = await supabase
           .from('users')
-          .select('id,name,username,email,phone,role,society_id,status,'
+          .select('id,name,username,email,phone,role,society_id,pool_id,status,'
               'email_verified,organization_name,buyer_type,country,address,'
               'contact_person,buyer_verified,created_at,updated_at')
           .eq('id', authUserId)
@@ -94,11 +94,33 @@ class SupabaseSyncService {
       if (societyId != null) {
         final socRow = await supabase
             .from('societies')
-            .select('id,name,city,country,invite_code,status,created_at,updated_at')
+            .select('id,pool_id,name,city,country,invite_code,status,created_at,updated_at')
             .eq('id', societyId)
             .maybeSingle();
         if (socRow != null) {
           await db.into(db.societies).insertOnConflictUpdate(_societyCompanion(socRow));
+        }
+      }
+
+      final poolId = userRow['pool_id'] as String?;
+      if (poolId != null) {
+        final poolRow = await supabase
+            .from('pools')
+            .select('id,name,region,country,created_at,updated_at')
+            .eq('id', poolId)
+            .maybeSingle();
+        if (poolRow != null) {
+          await db.into(db.pools).insertOnConflictUpdate(
+                PoolsCompanion.insert(
+                  id: poolRow['id'] as String,
+                  name: (poolRow['name'] as String?) ?? '',
+                  region: Value((poolRow['region'] as String?) ?? ''),
+                  country: Value((poolRow['country'] as String?) ?? 'Pakistan'),
+                  createdAt: _date(poolRow['created_at']),
+                  updatedAt: _date(poolRow['updated_at']),
+                  synced: const Value(true),
+                ),
+              );
         }
       }
 
@@ -111,6 +133,7 @@ class SupabaseSyncService {
           phone: Value((userRow['phone'] as String?) ?? ''),
           role: Value(_userRoleStr(userRow['role'])),
           societyId: Value(societyId),
+          poolId: Value(poolId),
           status: Value((userRow['status'] as String?) ?? 'active'),
           emailVerified: Value((userRow['email_verified'] as bool?) ?? false),
           organizationName: Value((userRow['organization_name'] as String?) ?? ''),
@@ -170,7 +193,7 @@ class SupabaseSyncService {
     if (client == null) return [];
     final rows = await _fetchRows(
       table: 'societies',
-      columns: 'id,name,city,country,invite_code,status,created_at,updated_at',
+      columns: 'id,pool_id,name,city,country,invite_code,status,created_at,updated_at',
     );
     if (rows.isNotEmpty) {
       final companions = rows.map(_societyCompanion).toList();
@@ -182,6 +205,7 @@ class SupabaseSyncService {
   SocietiesCompanion _societyCompanion(Map<String, dynamic> row) {
     return SocietiesCompanion.insert(
       id: row['id'] as String,
+      poolId: Value(row['pool_id'] as String?),
       name: (row['name'] as String?) ?? '',
       city: (row['city'] as String?) ?? '',
       country: Value((row['country'] as String?) ?? 'Pakistan'),
@@ -202,7 +226,10 @@ class SupabaseSyncService {
       return const SyncReport(pushedCount: 0, pulledCount: 0, isOnline: false, message: 'Offline mode');
     }
 
+    final pushed = await _pushDirtyRows();
+
     final futures = <Future<int>>[
+      _pullPools(),
       _pullSocietiesCount(),
       _pullUsers(societyId: societyId),
       _pullProjects(societyId: societyId),
@@ -223,7 +250,263 @@ class SupabaseSyncService {
       pulled += await _pullMeasurementsForSociety(societyId);
     }
 
-    return SyncReport(pushedCount: 0, pulledCount: pulled, isOnline: true);
+    return SyncReport(pushedCount: pushed, pulledCount: pulled, isOnline: true);
+  }
+
+  Future<int> _pushDirtyRows() async {
+    final supabase = client;
+    if (supabase == null || supabase.auth.currentUser == null) return 0;
+    var pushed = 0;
+
+    // 0. Push pools and society pool assignments
+    final dirtyPools = await (db.select(db.pools)
+          ..where((p) => p.synced.equals(false)))
+        .get();
+    for (final p in dirtyPools) {
+      if (!_uuidPattern.hasMatch(p.id)) continue;
+      try {
+        await supabase.from('pools').upsert({
+          'id': p.id,
+          'name': p.name,
+          'region': p.region,
+          'country': p.country,
+          'created_at': p.createdAt.toIso8601String(),
+          'updated_at': p.updatedAt.toIso8601String(),
+        });
+        await (db.update(db.pools)..where((row) => row.id.equals(p.id)))
+            .write(const PoolsCompanion(synced: Value(true)));
+        pushed++;
+      } catch (e) {
+        debugPrint('[sync] push pool ${p.id} failed: $e');
+      }
+    }
+
+    final dirtySocieties = await (db.select(db.societies)
+          ..where((s) => s.synced.equals(false)))
+        .get();
+    for (final s in dirtySocieties) {
+      if (!_uuidPattern.hasMatch(s.id)) continue;
+      try {
+        await supabase.from('societies').upsert({
+          'id': s.id,
+          'pool_id': s.poolId,
+          'name': s.name,
+          'city': s.city,
+          'country': s.country,
+          'invite_code': s.inviteCode,
+          'status': s.status,
+          'created_at': s.createdAt.toIso8601String(),
+          'updated_at': s.updatedAt.toIso8601String(),
+        });
+        await (db.update(db.societies)..where((row) => row.id.equals(s.id)))
+            .write(const SocietiesCompanion(synced: Value(true)));
+        pushed++;
+      } catch (e) {
+        debugPrint('[sync] push society ${s.id} failed: $e');
+      }
+    }
+
+    // 1. Push houses (new resident applications & admin verification decisions)
+    final dirtyHouses = await (db.select(db.houses)
+          ..where((h) => h.synced.equals(false)))
+        .get();
+    for (final h in dirtyHouses) {
+      if (!_uuidPattern.hasMatch(h.id)) continue;
+      try {
+        await supabase.from('houses').upsert({
+          'id': h.id,
+          'society_id': h.societyId,
+          'house_no': h.houseNo,
+          'block': h.block,
+          'street_no': h.streetNo,
+          'property_address': h.propertyAddress,
+          'owner_name': h.ownerName,
+          'type': h.type,
+          'ownership_status': h.ownershipStatus,
+          'verification_status': h.verificationStatus,
+          'rejection_reason': h.rejectionReason,
+          'testing_identity_skipped': h.testingIdentitySkipped,
+          'created_by': h.createdBy,
+          'created_at': h.createdAt.toIso8601String(),
+          'updated_at': h.updatedAt.toIso8601String(),
+        });
+        await (db.update(db.houses)..where((t) => t.id.equals(h.id))).write(
+          const HousesCompanion(synced: Value(true)),
+        );
+        pushed++;
+      } catch (e) {
+        debugPrint('[sync] push house ${h.id} failed: $e');
+      }
+    }
+
+    // 2. Push trees (staff/admin verified trees)
+    final dirtyTrees = await (db.select(db.trees)
+          ..where((t) => t.synced.equals(false)))
+        .get();
+    for (final t in dirtyTrees) {
+      if (!_uuidPattern.hasMatch(t.id)) continue;
+      try {
+        await supabase.from('trees').upsert({
+          'id': t.id,
+          'society_id': t.societyId,
+          'house_id': t.houseId,
+          'area_id': t.areaId,
+          'species_id': t.speciesId,
+          'label': t.label,
+          'ownership_type': t.ownershipType,
+          'planted_year': t.plantedYear,
+          'estimated_age_years': t.estimatedAgeYears,
+          'lat': t.lat,
+          'lng': t.lng,
+          'photo_url': t.photoUrl,
+          'notes': t.notes,
+          'status': t.status,
+          'health_status': t.healthStatus,
+          'verification_status': t.verificationStatus,
+          'verified_by': t.verifiedBy,
+          'is_unsupported_form': t.isUnsupportedForm,
+          'deleted_at': t.deletedAt?.toIso8601String(),
+          'created_by': t.createdBy,
+          'created_at': t.createdAt.toIso8601String(),
+          'updated_at': t.updatedAt.toIso8601String(),
+        });
+        await (db.update(db.trees)..where((row) => row.id.equals(t.id))).write(
+          const TreesCompanion(synced: Value(true)),
+        );
+        pushed++;
+      } catch (e) {
+        debugPrint('[sync] push tree ${t.id} failed: $e');
+      }
+    }
+
+    // 3. Push tree requests (resident submissions & officer reviews)
+    final dirtyRequests = await (db.select(db.treeRequests)
+          ..where((r) => r.synced.equals(false)))
+        .get();
+    for (final r in dirtyRequests) {
+      if (!_uuidPattern.hasMatch(r.id)) continue;
+      try {
+        await supabase.from('tree_requests').upsert({
+          'id': r.id,
+          'society_id': r.societyId,
+          'house_id': r.houseId,
+          'area_id': r.areaId,
+          'requested_by': r.requestedBy,
+          'species_id': r.speciesId,
+          'label': r.label,
+          'ownership_type': r.ownershipType,
+          'planted_year': r.plantedYear,
+          'estimated_circumference_cm': r.estimatedCircumferenceCm > 0
+              ? r.estimatedCircumferenceCm
+              : 1.0,
+          'estimated_height_m':
+              r.estimatedHeightM > 0 ? r.estimatedHeightM : 1.0,
+          'lat': r.lat,
+          'lng': r.lng,
+          'photo_url': r.photoUrl,
+          'notes': r.notes,
+          'status': r.status,
+          'officer_notes': r.officerNotes,
+          'inspection_date': r.inspectionDate?.toIso8601String(),
+          'reviewed_by': r.reviewedBy,
+          'approved_tree_id': r.approvedTreeId,
+          'created_at': r.createdAt.toIso8601String(),
+          'updated_at': r.updatedAt.toIso8601String(),
+        });
+        await (db.update(db.treeRequests)..where((row) => row.id.equals(r.id)))
+            .write(const TreeRequestsCompanion(synced: Value(true)));
+        pushed++;
+      } catch (e) {
+        debugPrint('[sync] push tree_request ${r.id} failed: $e');
+      }
+    }
+
+    // 4. Push measurements
+    final dirtyMeasurements = await (db.select(db.measurements)
+          ..where((m) => m.synced.equals(false)))
+        .get();
+    for (final m in dirtyMeasurements) {
+      if (!_uuidPattern.hasMatch(m.id)) continue;
+      try {
+        await supabase.from('measurements').upsert({
+          'id': m.id,
+          'tree_id': m.treeId,
+          'measured_at': m.measuredAt.toIso8601String(),
+          'circumference_cm': m.circumferenceCm,
+          'dbh_cm': m.dbhCm,
+          'height_m': m.heightM,
+          'method': m.method,
+          'photo_url': m.photoUrl,
+          'lat': m.lat,
+          'lng': m.lng,
+          'agb_kg': m.agbKg,
+          'bgb_kg': m.bgbKg,
+          'biomass_kg': m.biomassKg,
+          'carbon_kg': m.carbonKg,
+          'co2e_kg': m.co2eKg,
+          'formula_version': m.formulaVersion,
+          'params_json': jsonDecode(m.paramsJson),
+          'flag': m.flag,
+          'flag_reason': m.flagReason,
+          'verified_by': m.verifiedBy,
+          'created_by': m.createdBy,
+          'created_at': m.createdAt.toIso8601String(),
+          'updated_at': m.updatedAt.toIso8601String(),
+        });
+        await (db.update(db.measurements)..where((row) => row.id.equals(m.id)))
+            .write(const MeasurementsCompanion(synced: Value(true)));
+        pushed++;
+      } catch (e) {
+        debugPrint('[sync] push measurement ${m.id} failed: $e');
+      }
+    }
+
+    // 5. Push notification read-state updates
+    final uid = supabase.auth.currentUser?.id;
+    if (uid != null) {
+      final dirtyNotifs = await (db.select(db.notifications)
+            ..where((n) => n.synced.equals(false) & n.userId.equals(uid)))
+          .get();
+      for (final n in dirtyNotifs) {
+        if (!_uuidPattern.hasMatch(n.id)) continue;
+        try {
+          await supabase
+              .from('notifications')
+              .update({'is_read': n.isRead})
+              .eq('id', n.id)
+              .eq('user_id', uid);
+          await (db.update(db.notifications)..where((row) => row.id.equals(n.id)))
+              .write(const NotificationsCompanion(synced: Value(true)));
+          pushed++;
+        } catch (e) {
+          debugPrint('[sync] push notification ${n.id} failed: $e');
+        }
+      }
+    }
+
+    return pushed;
+  }
+
+  Future<int> _pullPools() async {
+    final rows = await _fetchRows(
+      table: 'pools',
+      columns: 'id,name,region,country,created_at,updated_at',
+    );
+    if (rows.isEmpty) return 0;
+    final companions = [
+      for (final row in rows)
+        PoolsCompanion.insert(
+          id: row['id'] as String,
+          name: (row['name'] as String?) ?? '',
+          region: Value((row['region'] as String?) ?? ''),
+          country: Value((row['country'] as String?) ?? 'Pakistan'),
+          createdAt: _date(row['created_at']),
+          updatedAt: _date(row['updated_at']),
+          synced: const Value(true),
+        ),
+    ];
+    await db.batch((b) => b.insertAll(db.pools, companions, mode: InsertMode.insertOrReplace));
+    return companions.length;
   }
 
   Future<int> _pullSocietiesCount() async => (await pullSocieties()).length;
@@ -268,7 +551,7 @@ class SupabaseSyncService {
   Future<int> _pullHouses(String societyId) async {
     final rows = await _fetchRows(
       table: 'houses',
-      columns: 'id,society_id,house_no,block,street_no,property_address,owner_name,'
+      columns: 'id,society_id,house_no,block,street_no,property_address,owner_name,type,'
           'ownership_status,verification_status,rejection_reason,'
           'testing_identity_skipped,created_by,created_at,updated_at',
       filterColumn: 'society_id',
@@ -285,6 +568,7 @@ class SupabaseSyncService {
           streetNo: Value((row['street_no'] as String?) ?? ''),
           propertyAddress: Value((row['property_address'] as String?) ?? ''),
           ownerName: (row['owner_name'] as String?) ?? '',
+          type: Value((row['type'] as String?) ?? 'home'),
           ownershipStatus: Value((row['ownership_status'] as String?) ?? 'owner'),
           verificationStatus: Value((row['verification_status'] as String?) ?? 'pending_verification'),
           rejectionReason: Value(row['rejection_reason'] as String?),
@@ -498,11 +782,13 @@ class SupabaseSyncService {
   }
 
   Future<int> _pullNotifications({String? societyId}) async {
+    final uid = client?.auth.currentUser?.id;
+    if (uid == null) return 0;
     final rows = await _fetchRows(
       table: 'notifications',
       columns: 'id,user_id,society_id,title,body,category,entity_id,is_read,created_at',
-      filterColumn: societyId == null ? null : 'society_id',
-      filterValue: societyId,
+      filterColumn: 'user_id',
+      filterValue: uid,
     );
     if (rows.isEmpty) return 0;
     final companions = [

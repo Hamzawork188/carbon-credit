@@ -7,6 +7,7 @@ import '../../core/localization/app_localizations.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../domain/models/domain_enums.dart';
+import '../../domain/services/authorization_service.dart';
 import '../providers/app_providers.dart';
 import '../widgets/carbon_cards.dart';
 
@@ -37,10 +38,15 @@ class HouseDetailScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context);
     final houseAsync = ref.watch(houseSummaryProvider(houseId));
+    final role = ref.watch(sessionProvider).value?.role ?? UserRole.resident;
+    final canMeasure = AuthorizationService.canRecordOfficialMeasurement(role);
+    final canRequestTree = AuthorizationService.canSubmitTreeRequest(role);
+    final canAddDirectly =
+        AuthorizationService.canAddInventoryTreeDirectly(role);
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('House Trees'),
+        title: const Text('Unit Details'),
         actions: [
           IconButton(
             tooltip: l10n.t('exportPdf'),
@@ -49,10 +55,18 @@ class HouseDetailScreen extends ConsumerWidget {
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => context.push('/house/$houseId/add-tree'),
-        icon: const Icon(Icons.add),
-        label: Text(l10n.t('addTree')),
+      floatingActionButton: houseAsync.whenOrNull(
+        data: (house) {
+          final allowed = canRequestTree &&
+              (canAddDirectly ||
+                  house.verificationStatus == HouseVerificationStatus.approved);
+          if (!allowed) return null;
+          return FloatingActionButton.extended(
+            onPressed: () => context.push('/house/$houseId/add-tree'),
+            icon: const Icon(Icons.add),
+            label: Text(canAddDirectly ? l10n.t('addTree') : 'Request Tree'),
+          );
+        },
       ),
       body: houseAsync.when(
         data: (house) {
@@ -61,13 +75,17 @@ class HouseDetailScreen extends ConsumerWidget {
             children: [
               StockAndFluxSummaryCard(
                 title: house.displayName,
-                subtitle: 'Owner: ${house.ownerName}',
+                subtitle: 'Type: ${house.type.label} • Owner: ${house.ownerName}',
                 stockTonnes: house.stockCo2eTonnes,
                 stockRange: house.stockRangeTonnes,
                 annualCaptureTonnes: house.annualCaptureTonnes,
                 hasModelledFlux: house.hasModelledFlux,
                 treeCount: house.aliveTreeCount,
               ),
+              if (house.creditEstimate != null) ...[
+                const SizedBox(height: 8),
+                EstimatedCreditCard(creditEstimate: house.creditEstimate!),
+              ],
               const SizedBox(height: 12),
               Text(
                 'Trees (${house.trees.length})',
@@ -140,12 +158,14 @@ class HouseDetailScreen extends ConsumerWidget {
                                 'Stock: ${AppFormatters.kg(tree.stockCo2eKg)} • Flux: ${AppFormatters.kg(tree.annualCaptureKg)}/yr (${tree.annualFlux.isModelled ? 'Modelled' : 'Measured'})',
                       ),
                       isThreeLine: latest != null,
-                      trailing: IconButton(
-                        tooltip: l10n.t('measureTree'),
-                        icon: const Icon(Icons.straighten),
-                        onPressed: () =>
-                            context.push('/tree/${tree.treeId}/measure'),
-                      ),
+                      trailing: !canMeasure
+                          ? null
+                          : IconButton(
+                              tooltip: l10n.t('measureTree'),
+                              icon: const Icon(Icons.straighten),
+                              onPressed: () =>
+                                  context.push('/tree/${tree.treeId}/measure'),
+                            ),
                       onTap: () => context.push('/tree/${tree.treeId}'),
                     ),
                   );

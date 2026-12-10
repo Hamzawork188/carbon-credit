@@ -134,6 +134,15 @@ void main() {
       inviteCode: 'ALPHA1',
       actorId: superAdmin.id,
     );
+    final admin = await repo.createStaffAccountBySuperAdmin(
+      actorId: superAdmin.id,
+      name: 'Society Admin A',
+      email: 'admin@societya.pk',
+      username: 'alphaadmin',
+      initialPassword: 'AlphaAdmin@123',
+      role: UserRole.societyAdmin,
+      societyId: societyA.id,
+    );
     final officer = await repo.createStaffAccountBySuperAdmin(
       actorId: superAdmin.id,
       name: 'Env Officer',
@@ -156,6 +165,11 @@ void main() {
       block: 'F-8',
       ownerName: resident.name,
       userId: resident.id,
+    );
+    await repo.reviewHouseVerification(
+      houseId: house.id,
+      status: HouseVerificationStatus.approved,
+      reviewerId: admin.id,
     );
 
     // Resident submits tree registration request
@@ -407,7 +421,7 @@ void main() {
     expect(pPending.status, PurchaseStatus.requested.dbValue);
     final pPaid = await repo.confirmPendingPurchase(
       purchaseId: pPending.id,
-      actorId: verifiedBuyer.id,
+      actorId: superAdmin.id,
     );
     expect(pPaid.status, PurchaseStatus.paid.dbValue);
 
@@ -444,7 +458,7 @@ void main() {
 
   test('DemoSeedService populates 3 societies, 51 users, 31 houses, and 105 calculated trees',
       () async {
-    final summary = await DemoSeedService(db).seedAll();
+    final summary = await DemoSeedService(db).seedAll(allowWhenDisabled: true);
     expect(summary.societiesCount, 3);
     expect(summary.usersCount, 51);
     expect(summary.housesCount, 31);
@@ -462,7 +476,7 @@ void main() {
   });
 
   test('Five primary demo accounts accept their exact passwords', () async {
-    await DemoSeedService(db).seedAll();
+    await DemoSeedService(db).seedAll(allowWhenDisabled: true);
     const accounts = {
       'superadmin@carbonplatform.test': 'superadmin@123',
       'admin@carbonplatform.test': 'admin@123',

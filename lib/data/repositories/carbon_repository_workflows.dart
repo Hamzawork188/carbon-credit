@@ -3,6 +3,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../core/utils/password_hasher.dart';
 import '../../domain/models/domain_enums.dart';
+import '../../domain/services/authorization_service.dart';
 import '../local/app_database.dart';
 import '../sync/supabase_sync_service.dart';
 import 'carbon_repository.dart';
@@ -258,19 +259,37 @@ extension CarbonRepositoryWorkflows on CarbonRepository {
     String? rejectionReason,
     required String reviewerId,
   }) async {
-    final reviewer = await _requireRole(reviewerId, (role) => role.canVerifyTrees);
+    final reviewer = await _requireRole(
+      reviewerId,
+      AuthorizationService.canApproveHouse,
+    );
     final house = await (db.select(db.houses)..where((h) => h.id.equals(houseId))).getSingleOrNull();
     if (house == null) throw StateError('House not found.');
     _requireSameSociety(reviewer, house.societyId);
 
+    if ((status == HouseVerificationStatus.rejected ||
+            status == HouseVerificationStatus.needsInfo) &&
+        (rejectionReason ?? '').trim().isEmpty) {
+      throw StateError('A reason is required when rejecting or requesting info.');
+    }
+
     await (db.update(db.houses)..where((h) => h.id.equals(houseId))).write(
       HousesCompanion(
         verificationStatus: Value(status.dbValue),
-        rejectionReason: Value(status == HouseVerificationStatus.rejected ? rejectionReason : null),
+        rejectionReason: Value(
+          status == HouseVerificationStatus.rejected ||
+                  status == HouseVerificationStatus.needsInfo
+              ? rejectionReason?.trim()
+              : null,
+        ),
         updatedAt: Value(DateTime.now().toUtc()),
         synced: const Value(false),
       ),
     );
+
+    if (status == HouseVerificationStatus.approved && house.createdBy != null) {
+      await linkUserToHouse(houseId: houseId, userId: house.createdBy!);
+    }
 
     await createNotification(
       societyId: house.societyId,
@@ -314,7 +333,7 @@ extension CarbonRepositoryWorkflows on CarbonRepository {
     final membership = await (db.select(db.houseMembers)
           ..where((m) => m.houseId.equals(houseId) & m.userId.equals(residentId)))
         .getSingleOrNull();
-    if (membership == null) {
+    if (membership == null && house.createdBy != residentId) {
       throw StateError('You can only resubmit your own house.');
     }
 
@@ -414,12 +433,30 @@ extension CarbonRepositoryWorkflows on CarbonRepository {
     required String speciesId,
     required String label,
     TreeOwnershipType ownershipType = TreeOwnershipType.privateResident,
+    int? plantedYear,
     double? estimatedCircumferenceCm = 0,
     double? estimatedHeightM = 0,
+    double? lat,
+    double? lng,
+    String? photoUrl,
     String notes = '',
   }) async {
     final requester = await _actor(requestedBy);
     _requireSameSociety(requester, societyId);
+    if (ownershipType == TreeOwnershipType.privateResident) {
+      if (houseId == null || houseId.trim().isEmpty) {
+        throw StateError('An approved unit is required for private tree requests.');
+      }
+      final house = await (db.select(db.houses)
+            ..where((h) => h.id.equals(houseId)))
+          .getSingleOrNull();
+      if (house == null || house.societyId != societyId) {
+        throw StateError('Unit does not belong to this society.');
+      }
+      if (house.verificationStatus != HouseVerificationStatus.approved.dbValue) {
+        throw StateError('Unit must be approved before submitting tree requests.');
+      }
+    }
     final now = DateTime.now().toUtc();
     final id = _wfUuid.v4();
     await db.into(db.treeRequests).insert(
@@ -432,8 +469,12 @@ extension CarbonRepositoryWorkflows on CarbonRepository {
         speciesId: speciesId,
         label: label.trim(),
         ownershipType: Value(ownershipType.dbValue),
+        plantedYear: Value(plantedYear),
         estimatedCircumferenceCm: estimatedCircumferenceCm ?? 0,
         estimatedHeightM: estimatedHeightM ?? 0,
+        lat: Value(lat),
+        lng: Value(lng),
+        photoUrl: Value(photoUrl),
         notes: Value(notes.trim()),
         status: Value(TreeRequestStatus.pending.dbValue),
         createdAt: now,
@@ -442,12 +483,33 @@ extension CarbonRepositoryWorkflows on CarbonRepository {
       ),
     );
     await createNotification(
+      userId: requestedBy,
       societyId: societyId,
-      title: 'New Tree Registration Request',
-      body: '$label submitted for verification.',
+      title: 'Tree Request Submitted',
+      body: 'Your tree request "$label" has been sent for officer verification.',
       category: 'tree_request',
       entityId: id,
     );
+    final staff = await (db.select(db.users)
+          ..where((u) =>
+              u.societyId.equals(societyId) &
+              u.role.isIn([
+                UserRole.environmentalOfficer.dbValue,
+                UserRole.societyAdmin.dbValue,
+              ]) &
+              u.status.equals(UserAccountStatus.active.dbValue)))
+        .get();
+    for (final member in staff) {
+      if (member.id == requestedBy) continue;
+      await createNotification(
+        userId: member.id,
+        societyId: societyId,
+        title: 'New Tree Registration Request',
+        body: '$label submitted for officer inspection and approval.',
+        category: 'tree_request',
+        entityId: id,
+      );
+    }
     return (await (db.select(db.treeRequests)..where((r) => r.id.equals(id))).getSingle());
   }
 
@@ -478,7 +540,13 @@ extension CarbonRepositoryWorkflows on CarbonRepository {
     String? approvedTreeId = request.approvedTreeId;
     final now = DateTime.now().toUtc();
 
-    if (status == TreeRequestStatus.approved) {
+    if ((status == TreeRequestStatus.rejected ||
+            status == TreeRequestStatus.needsInfo) &&
+        officerNotes.trim().isEmpty) {
+      throw StateError('Officer notes / reason are required.');
+    }
+
+    if (status == TreeRequestStatus.approved && approvedTreeId == null) {
       final circumference = verifiedCircumferenceCm != null && verifiedCircumferenceCm > 0
           ? verifiedCircumferenceCm
           : request.estimatedCircumferenceCm;
@@ -870,7 +938,10 @@ extension CarbonRepositoryWorkflows on CarbonRepository {
   }) async {
     final project = await (db.select(db.carbonProjects)..where((p) => p.id.equals(projectId))).getSingleOrNull();
     if (project == null) throw StateError('Project not found.');
-    final actor = await _requireRole(actorId, (role) => role.canManageProjects);
+    final actor = await _requireRole(
+      actorId,
+      AuthorizationService.canRecordOfficialVerification,
+    );
     if (UserRole.fromDb(actor.role) != UserRole.superAdmin) {
       _requireSameSociety(actor, project.societyId);
     }
@@ -900,7 +971,10 @@ extension CarbonRepositoryWorkflows on CarbonRepository {
     if (verifiedTonnes <= 0) throw StateError('Verified tonnage must be greater than zero.');
     final project = await (db.select(db.carbonProjects)..where((p) => p.id.equals(projectId))).getSingleOrNull();
     if (project == null) throw StateError('Project not found.');
-    final actor = await _requireRole(actorId, (role) => role.canManageProjects);
+    final actor = await _requireRole(
+      actorId,
+      AuthorizationService.canRecordOfficialVerification,
+    );
     if (UserRole.fromDb(actor.role) != UserRole.superAdmin) {
       _requireSameSociety(actor, project.societyId);
     }
@@ -972,7 +1046,10 @@ extension CarbonRepositoryWorkflows on CarbonRepository {
     if (project.availableCredits + 1e-9 < creditsToList) {
       throw StateError('Not enough verified credits available to list.');
     }
-    final actor = await _requireRole(actorId, (role) => role.canManageProjects);
+    final actor = await _requireRole(
+      actorId,
+      AuthorizationService.canManageListings,
+    );
     if (UserRole.fromDb(actor.role) != UserRole.superAdmin) {
       _requireSameSociety(actor, project.societyId);
     }
@@ -1029,9 +1106,21 @@ extension CarbonRepositoryWorkflows on CarbonRepository {
     SimulatedPaymentOutcome simulatedOutcome = SimulatedPaymentOutcome.success,
   }) async {
     if (quantity <= 0) throw StateError('Quantity must be greater than zero.');
+    final buyer = await _actor(buyerId);
+    final buyerRole = UserRole.fromDb(buyer.role);
+    if (!AuthorizationService.canPurchaseCredits(
+      buyerRole,
+      buyerVerified: buyer.buyerVerified,
+    )) {
+      throw StateError('Only verified buyers may purchase carbon credits.');
+    }
     final listing = await (db.select(db.marketplaceListings)..where((l) => l.id.equals(listingId))).getSingleOrNull();
     if (listing == null) throw StateError('Listing not found.');
     if (listing.status != 'active') throw StateError('This listing is no longer active.');
+    final project = await (db.select(db.carbonProjects)..where((p) => p.id.equals(listing.projectId))).getSingleOrNull();
+    if (project == null || !project.isOfficiallyVerified) {
+      throw StateError('Credits can only be purchased from officially verified projects.');
+    }
     if (listing.availableCredits + 1e-9 < quantity) {
       throw StateError('Only ${listing.availableCredits.toStringAsFixed(2)} tCO₂e remain on this listing. Anti-double-sale protection blocked the order.');
     }
@@ -1097,6 +1186,7 @@ extension CarbonRepositoryWorkflows on CarbonRepository {
   }
 
   Future<Purchase> confirmPendingPurchase({required String purchaseId, required String actorId}) async {
+    await _requireRole(actorId, (role) => role == UserRole.superAdmin);
     final purchase = await (db.select(db.purchases)..where((p) => p.id.equals(purchaseId))).getSingleOrNull();
     if (purchase == null) throw StateError('Purchase not found.');
     if (purchase.status != PurchaseStatus.requested.dbValue) {
@@ -1322,10 +1412,9 @@ extension CarbonRepositoryWorkflows on CarbonRepository {
   Future<List<Notification>> getNotifications({String? userId, String? societyId}) {
     final query = db.select(db.notifications);
     if (userId != null) {
-      query.where((n) => n.userId.equals(userId) | n.userId.isNull());
-    }
-    if (societyId != null) {
-      query.where((n) => n.societyId.equals(societyId) | n.societyId.isNull());
+      query.where((n) => n.userId.equals(userId));
+    } else if (societyId != null) {
+      query.where((n) => n.societyId.equals(societyId));
     }
     query.orderBy([(n) => OrderingTerm.desc(n.createdAt)]);
     return query.get();
@@ -1333,7 +1422,21 @@ extension CarbonRepositoryWorkflows on CarbonRepository {
 
   Future<void> markNotificationRead(String notificationId) async {
     await (db.update(db.notifications)..where((n) => n.id.equals(notificationId))).write(
-      const NotificationsCompanion(isRead: Value(true)),
+      const NotificationsCompanion(
+        isRead: Value(true),
+        synced: Value(false),
+      ),
+    );
+  }
+
+  Future<void> markAllNotificationsRead(String userId) async {
+    await (db.update(db.notifications)
+          ..where((n) => n.userId.equals(userId) & n.isRead.equals(false)))
+        .write(
+      const NotificationsCompanion(
+        isRead: Value(true),
+        synced: Value(false),
+      ),
     );
   }
 

@@ -1,6 +1,7 @@
 enum UserRole {
   superAdmin('super_admin', 'Super Admin'),
-  societyAdmin('society_admin', 'Society Admin'),
+  societyAdmin('society_admin', 'Group / Estate Admin'),
+  poolAdmin('pool_admin', 'Pool Admin'),
   resident('resident', 'Resident'),
   environmentalOfficer('environmental_officer', 'Environmental Officer'),
   carbonCreditBuyer('carbon_credit_buyer', 'Carbon Credit Buyer');
@@ -11,16 +12,20 @@ enum UserRole {
 
   bool get isSuperAdmin => this == superAdmin;
   bool get isSocietyAdmin => this == societyAdmin;
+  bool get isPoolAdmin => this == poolAdmin;
   bool get isAdmin => this == societyAdmin || this == superAdmin;
   bool get isOfficer => this == environmentalOfficer;
   bool get isResident => this == resident;
   bool get isBuyer => this == carbonCreditBuyer;
 
-  /// Whether the user belongs to a specific housing society (Super Admin & Buyer are global).
+  /// Whether the user belongs to a specific Group / Estate (Super Admin, Pool Admin & Buyer are not bound to one society).
   bool get requiresSociety =>
       this == societyAdmin ||
       this == resident ||
       this == environmentalOfficer;
+
+  /// Whether the user is scoped to a Pool.
+  bool get requiresPool => this == poolAdmin;
 
   bool get canVerifyTrees =>
       this == environmentalOfficer ||
@@ -57,6 +62,22 @@ enum UserRole {
     return UserRole.values.firstWhere(
       (e) => e.dbValue == value,
       orElse: () => UserRole.resident,
+    );
+  }
+}
+
+enum UnitType {
+  home('home', 'Home'),
+  factory('factory', 'Factory');
+
+  const UnitType(this.dbValue, this.label);
+  final String dbValue;
+  final String label;
+
+  static UnitType fromDb(String value) {
+    return UnitType.values.firstWhere(
+      (e) => e.dbValue == value,
+      orElse: () => UnitType.home,
     );
   }
 }

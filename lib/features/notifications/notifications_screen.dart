@@ -18,8 +18,28 @@ class NotificationsScreen extends ConsumerWidget {
         title: const Text('Notifications'),
         actions: [
           IconButton(
+            tooltip: 'Mark all read',
+            icon: const Icon(Icons.done_all),
+            onPressed: () async {
+              final uid = ref.read(sessionProvider).value?.user?.id;
+              if (uid == null) return;
+              await ref.read(repositoryProvider).markAllNotificationsRead(uid);
+              try {
+                final sid = ref.read(sessionProvider).value?.society?.id;
+                await ref.read(syncServiceProvider).syncAll(societyId: sid);
+              } catch (_) {}
+              ref.read(refreshCounterProvider.notifier).bump();
+            },
+          ),
+          IconButton(
             tooltip: 'Refresh',
-            onPressed: () => ref.read(refreshCounterProvider.notifier).bump(),
+            onPressed: () async {
+              final sid = ref.read(sessionProvider).value?.society?.id;
+              try {
+                await ref.read(syncServiceProvider).syncAll(societyId: sid);
+              } catch (_) {}
+              ref.read(refreshCounterProvider.notifier).bump();
+            },
             icon: const Icon(Icons.refresh),
           ),
         ],

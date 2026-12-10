@@ -27,6 +27,7 @@ class HomeScreen extends ConsumerWidget {
     final addressCtrl = TextEditingController();
     final ownerCtrl = TextEditingController(text: user.name);
     var ownership = PropertyOwnershipStatus.owner;
+    var unitType = UnitType.home;
     var skipCnicForTesting = true;
     final isResident = session!.role == UserRole.resident;
 
@@ -80,6 +81,16 @@ class HomeScreen extends ConsumerWidget {
                         const InputDecoration(labelText: 'Owner Name *'),
                   ),
                   const SizedBox(height: 8),
+                  DropdownButtonFormField<UnitType>(
+                    initialValue: unitType,
+                    decoration: const InputDecoration(labelText: 'Unit Type'),
+                    items: UnitType.values
+                        .map((t) =>
+                            DropdownMenuItem(value: t, child: Text(t.label)))
+                        .toList(),
+                    onChanged: (v) => setLocal(() => unitType = v ?? unitType),
+                  ),
+                  const SizedBox(height: 8),
                   DropdownButtonFormField<PropertyOwnershipStatus>(
                     initialValue: ownership,
                     decoration: const InputDecoration(
@@ -114,22 +125,47 @@ class HomeScreen extends ConsumerWidget {
                       ownerCtrl.text.trim().isEmpty) {
                     return;
                   }
-                  await ref.read(repositoryProvider).createHouse(
-                        societyId: society.id,
-                        houseNo: houseNoCtrl.text,
-                        block: blockCtrl.text,
-                        streetNo: streetCtrl.text,
-                        propertyAddress: addressCtrl.text,
-                        ownerName: ownerCtrl.text,
-                        ownershipStatus: ownership,
-                        verificationStatus: isResident
-                            ? HouseVerificationStatus.pending
-                            : HouseVerificationStatus.approved,
-                        testingIdentitySkipped:
-                            isResident && skipCnicForTesting,
-                        userId: user.id,
+                  try {
+                    await ref.read(repositoryProvider).createHouse(
+                          societyId: society.id,
+                          houseNo: houseNoCtrl.text,
+                          block: blockCtrl.text,
+                          streetNo: streetCtrl.text,
+                          propertyAddress: addressCtrl.text,
+                          ownerName: ownerCtrl.text,
+                          type: unitType,
+                          ownershipStatus: ownership,
+                          verificationStatus: isResident
+                              ? HouseVerificationStatus.pending
+                              : HouseVerificationStatus.approved,
+                          testingIdentitySkipped:
+                              isResident && skipCnicForTesting,
+                          userId: user.id,
+                        );
+                    try {
+                      await ref
+                          .read(syncServiceProvider)
+                          .syncAll(societyId: society.id);
+                    } catch (_) {}
+                    if (ctx.mounted) Navigator.pop(ctx, true);
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            isResident
+                                ? 'Unit application submitted! Waiting for Group / Estate Admin approval before adding trees.'
+                                : 'Unit added and approved.',
+                          ),
+                        ),
                       );
-                  if (ctx.mounted) Navigator.pop(ctx, true);
+                    }
+                  } catch (e) {
+                    if (ctx.mounted) {
+                      ScaffoldMessenger.of(ctx).showSnackBar(
+                        SnackBar(content: Text('$e')),
+                      );
+                    }
+                  }
                 },
                 child: Text(isResident ? 'Submit for Verification' : 'Save'),
               ),
@@ -398,73 +434,124 @@ class HomeScreen extends ConsumerWidget {
                   );
                 }
 
-                return Column(
-                  children: houses
-                      .map(
-                        (h) => Card(
-                          child: ListTile(
-                            leading: CircleAvatar(
-                              backgroundColor: Colors.green.shade100,
-                              child: const Icon(
-                                Icons.home,
-                                color: AppTheme.forestPrimary,
+                final approvedUnits = houses
+                    .where((h) =>
+                        h.verificationStatus == HouseVerificationStatus.approved)
+                    .toList();
+                final pendingApps = houses
+                    .where((h) =>
+                        h.verificationStatus != HouseVerificationStatus.approved)
+                    .toList();
+
+                Widget buildUnitCard(HouseSummary h, {required bool isApproved}) {
+                  return Card(
+                    child: ListTile(
+                      leading: CircleAvatar(
+                        backgroundColor: isApproved
+                            ? Colors.green.shade100
+                            : Colors.amber.shade100,
+                        child: Icon(
+                          h.type == UnitType.factory
+                              ? Icons.factory_outlined
+                              : Icons.home,
+                          color: isApproved
+                              ? AppTheme.forestPrimary
+                              : AppTheme.warningAmber,
+                        ),
+                      ),
+                      title: Text(
+                        h.displayName,
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      subtitle: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (isApproved)
+                            Text(
+                              'Owner: ${h.ownerName} (${h.ownershipStatus.label}) • ${h.aliveTreeCount} alive trees\n'
+                              'Stock: ${AppFormatters.kg(h.stockCo2eKg)} • Flux: ${AppFormatters.kg(h.annualCaptureKg)}/yr',
+                            )
+                          else
+                            Text(
+                              'Owner: ${h.ownerName} (${h.ownershipStatus.label})\n'
+                              'Trees locked until Group / Estate Admin approves this unit',
+                            ),
+                          const SizedBox(height: 4),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 4,
+                            children: [
+                              Chip(
+                                visualDensity: VisualDensity.compact,
+                                label: Text(h.verificationStatus.label),
                               ),
-                            ),
-                            title: Text(
-                              h.displayName,
-                              style:
-                                  const TextStyle(fontWeight: FontWeight.w600),
-                            ),
-                            subtitle: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Owner: ${h.ownerName} (${h.ownershipStatus.label}) • ${h.aliveTreeCount} alive trees\n'
-                                  'Stock: ${AppFormatters.kg(h.stockCo2eKg)} • Flux: ${AppFormatters.kg(h.annualCaptureKg)}/yr',
-                                ),
-                                const SizedBox(height: 4),
-                                Wrap(
-                                  spacing: 6,
-                                  runSpacing: 4,
-                                  children: [
-                                    Chip(
-                                      visualDensity: VisualDensity.compact,
-                                      label: Text(h.verificationStatus.label),
-                                    ),
-                                    if (h.testingIdentitySkipped)
-                                      const Chip(
-                                        visualDensity: VisualDensity.compact,
-                                        label: Text(
-                                          'Testing / Identity Not Verified',
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                                if (h.rejectionReason != null &&
-                                    h.rejectionReason!.isNotEmpty)
-                                  Text(
-                                    'Rejection reason: ${h.rejectionReason}',
-                                    style:
-                                        TextStyle(color: Colors.red.shade700),
+                              if (h.testingIdentitySkipped)
+                                const Chip(
+                                  visualDensity: VisualDensity.compact,
+                                  label: Text(
+                                    'Testing / Identity Not Verified',
                                   ),
-                              ],
+                                ),
+                            ],
+                          ),
+                          if (h.rejectionReason != null &&
+                              h.rejectionReason!.isNotEmpty)
+                            Text(
+                              'Reason: ${h.rejectionReason}',
+                              style: TextStyle(color: Colors.red.shade700),
                             ),
-                            isThreeLine: true,
-                            trailing: h.verificationStatus ==
-                                        HouseVerificationStatus.rejected ||
-                                    h.verificationStatus ==
-                                        HouseVerificationStatus.needsInfo
-                                ? OutlinedButton(
-                                    onPressed: () =>
-                                        _resubmitHouseDialog(context, ref, h),
-                                    child: const Text('Resubmit'),
-                                  )
-                                : const Icon(Icons.chevron_right),
-                            onTap: () => context.push('/house/${h.houseId}'),
+                        ],
+                      ),
+                      isThreeLine: true,
+                      trailing: h.verificationStatus ==
+                                  HouseVerificationStatus.rejected ||
+                              h.verificationStatus ==
+                                  HouseVerificationStatus.needsInfo
+                          ? OutlinedButton(
+                              onPressed: () =>
+                                  _resubmitHouseDialog(context, ref, h),
+                              child: const Text('Resubmit'),
+                            )
+                          : (isApproved
+                              ? const Icon(Icons.chevron_right)
+                              : const Icon(Icons.hourglass_top,
+                                  color: AppTheme.warningAmber)),
+                      onTap: isApproved
+                          ? () => context.push('/house/${h.houseId}')
+                          : null,
+                    ),
+                  );
+                }
+
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (pendingApps.isNotEmpty) ...[
+                      Text(
+                        'Unit Applications (${pendingApps.length} awaiting approval)',
+                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.bold,
+                              color: AppTheme.warningAmber,
+                            ),
+                      ),
+                      const SizedBox(height: 6),
+                      ...pendingApps
+                          .map((h) => buildUnitCard(h, isApproved: false)),
+                      const SizedBox(height: 12),
+                    ],
+                    if (approvedUnits.isEmpty)
+                      const Card(
+                        child: Padding(
+                          padding: EdgeInsets.all(16),
+                          child: Text(
+                            'No approved units yet. Approved units appear here once Group / Estate Admin approves your application.',
                           ),
                         ),
                       )
-                      .toList(),
+                    else
+                      ...approvedUnits
+                          .map((h) => buildUnitCard(h, isApproved: true)),
+                  ],
                 );
               },
               loading: () => const Center(child: CircularProgressIndicator()),

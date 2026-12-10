@@ -1,99 +1,17 @@
-# FINAL PRODUCT AUDIT: Housing Society Carbon Management System
+# Final Product Audit & Security Remediation Summary
 
-**Status**: IN PROGRESS
-**Date**: October 2023
-**Auditor**: Senior Software Architect / AI Assistant
+## 1. Critical Issues Identified & Remediated
+| Area | Issue Found | Remediation Implemented |
+| :--- | :--- | :--- |
+| **House Membership** | `house_members_insert` allowed `user_id = auth.uid()` for any `house_id`. | Removed self-insertion; `house_members` can only be inserted by `society_admin`, `super_admin`, or `create_house` RPC. |
+| **House Approval** | `houses_update` and `reviewHouseVerification` allowed `environmental_officer` to approve houses; `create_house` did not enforce `pending_verification` and lacked duplicate detection. | Restricted house approval strictly to `society_admin` / `super_admin` in Dart & SQL; forced `pending_verification` for residents; added unique partial index `idx_houses_unique_unit_per_society` and Dart duplicate check. |
+| **Resident Tree Entry** | `AddEditTreeScreen` called `repo.addTree()` directly and routed to `MeasureTreeScreen`; `trees_insert` & `measurements_insert` allowed resident inserts. | Residents now route through `submitTreeRequest()` (requiring an `approved` unit); `addTree` and `addMeasurement` reject residents; `trees_insert` and `measurements_insert` RLS restricted to staff/admin; idempotent `reviewTreeRequest` prevents duplicate tree creation. |
+| **Marketplace & Credits** | `verifications_select` / `credits_select` used `USING (true)`; `verifications_write` / `credits_write` lacked society/role isolation; `purchases_update` allowed `buyer_id = auth.uid()`; `retirements_insert` lacked paid-purchase check. | Scoped `SELECT` policies to society/verified projects; restricted `verification_records` and `carbon_credits` writes to `super_admin`; removed buyer `UPDATE` on `purchases`; enforced paid-purchase ownership on `credit_retirements`; `verifyAndIssueCredits` restricted to `super_admin`. |
+| **Notifications & Audit** | `notifications_write` allowed `user_id = auth.uid()` `FOR ALL`; `audit_logs_select` / `reports_select` / `transactions_select` lacked `society_id` isolation. | Restricted `notifications` client updates to `is_read` on own rows; added DB triggers `tr_notify_house_events` and `tr_notify_tree_request_events`; scoped `society_admin` reads to their own `society_id`. |
+| **Auth Mode** | Demo accounts and offline local login were enabled in UI. | Disabled `AppConstants.enableTestingSeed`, removed offline/demo login UI from `LoginScreen`, enforced Cloud-only auth. |
+| **Hierarchy** | Added 3-level **Unit (`home` \| `factory`) → Group / Estate → Pool** hierarchy and `pool_admin` role. | Implemented `supabase/migrations/pool.sql`, `lib/domain/aggregation.dart`, `PoolDashboardScreen`, and `SuperAdminDashboardScreen` Pool management. |
 
----
-
-## 1. Executive Summary
-The Housing Society Carbon Management System is a robust prototype utilizing Flutter, Riverpod, Drift (SQLite), and Supabase. While the foundational architecture is solid, there are significant gaps in security (RLS enforcement), commercial-grade workflows (staff provisioning, house verification), scientific rigor (methodology flexibility), and data synchronization. This audit identifies critical paths to transform this into a market-ready SaaS product.
-
----
-
-## 2. Module Audit
-
-### 2.1 Authentication & RBAC
-- **Current Implementation**: 5-role hierarchy (Super Admin, Society Admin, Environmental Officer, Resident, Carbon Credit Buyer) defined in `UserRole` enum and Postgres `roles` table.
-- **What Works**: Basic login (Email/Phone/Offline), Role-based UI branching.
-- **Incomplete/Missing**: Secure staff provisioning (currently local or simple RPC).
-- **Security Risks**: `SessionNotifier.switchRole()` allows any user to elevate their role locally. RLS `users_update_self` allows users to change their own `role` and `society_id`.
-- **Status**: SECURITY ISSUE
-- **Priority**: CRITICAL
-- **Relevant Files**: `lib/features/providers/app_providers.dart`, `supabase/schema.sql`
-
-### 2.2 Society & House Management
-- **Current Implementation**: Societies are created by admins; residents register houses.
-- **What Works**: Society creation, house registration.
-- **Incomplete/Missing**: Formal verification workflow for houses (reviewing documents, approval/rejection cycle). Duplicate house detection is missing.
-- **Bugs**: Residents can effectively bypass verification in some local paths.
-- **Status**: PARTIAL
-- **Priority**: HIGH
-- **Relevant Files**: `lib/data/repositories/carbon_repository.dart`, `lib/features/house/`
-
-### 2.3 Tree Management & Inventory
-- **Current Implementation**: Trees are linked to houses.
-- **What Works**: Adding trees, basic measurements.
-- **Broken/Missing**: `trees.house_id` is mandatory in schema, preventing "Public Trees" from being truly independent of a residential unit. Map-based inventory is basic or missing advanced GIS filtering.
-- **Status**: BROKEN (Schema Limitation)
-- **Priority**: HIGH
-- **Relevant Files**: `supabase/schema.sql`, `lib/data/local/app_database.dart`
-
-### 2.4 Scientific Carbon Engine
-- **Current Implementation**: Chave et al. (2014) equation hardcoded in `CarbonCalculator`.
-- **What Works**: Basic AGB/BGB/CO2e calculation.
-- **Commercial Limitations**: Lacks a "Methodology Architecture" where different species or regions can use specific verified equations. Annual flux calculation is simplistic.
-- **Status**: PARTIAL
-- **Priority**: MEDIUM
-- **Relevant Files**: `lib/domain/services/carbon_calculator.dart`
-
-### 2.5 Monitoring, Reporting & Verification (MRV)
-- **Current Implementation**: `carbon_projects` table exists.
-- **Incomplete/Missing**: Additionality assessments, leakage assessment, permanence risk buffers, and a formal project lifecycle (Draft -> Validated -> Verified).
-- **Status**: MISSING (Workflow logic)
-- **Priority**: HIGH
-- **Relevant Files**: `supabase/schema.sql`, `lib/features/marketplace/`
-
-### 2.6 Carbon Credit Marketplace
-- **Current Implementation**: Listings and Purchases.
-- **Bugs**: `purchase_marketplace_credits` RPC marks status as 'paid' without real payment. Fake serial numbers/references are generated.
-- **Security Risks**: Double-selling is partially prevented by `FOR UPDATE` but ledger logic is thin.
-- **Status**: PARTIAL
-- **Priority**: HIGH
-- **Relevant Files**: `supabase/schema.sql`
-
-### 2.7 Database & Cloud Synchronization
-- **Current Implementation**: `SupabaseSyncService` handles push/pull.
-- **Incomplete/Missing**: Many auxiliary tables (GrowthRates, Settings, Reports, AuditLogs) are not synced. Conflict resolution is "last write wins" or non-existent.
-- **Status**: PARTIAL
-- **Priority**: HIGH
-- **Relevant Files**: `lib/data/sync/supabase_sync_service.dart`
-
-### 2.8 Security & RLS
-- **Current Implementation**: RLS policies exist in `schema.sql`.
-- **Security Risks**: Cross-society data exposure in certain views. Residents can insert trees directly via RLS without pending verification status being enforced at DB level.
-- **Status**: SECURITY ISSUE
-- **Priority**: CRITICAL
-- **Relevant Files**: `supabase/schema.sql`
-
----
-
-## 3. Commercial Readiness Checklist
-
-| Feature | Status | Requirement for Launch |
-| --- | --- | --- |
-| Multi-tenant Isolation | PARTIAL | Strict RLS for all tables |
-| Subscription Billing | MISSING | Stripe/Paddle integration |
-| Professional Reports | PARTIAL | Urdu support in PDF, persistence to DB |
-| Audit Trail | PARTIAL | Comprehensive logging of all state changes |
-| KYC/Verification | MISSING | Resident/Buyer document verification |
-| Scientific Accuracy | PARTIAL | Species-specific allometric models |
-
----
-
-## 4. Recommended Immediate Actions (Phase 1 & 2)
-1. **Fix RLS**: Restrict `users_update_self` to exclude `role` and `society_id`.
-2. **Remove Role Switcher**: Remove `switchRole` from production and hide demo buttons behind a `kDebugMode` or feature flag.
-3. **Refactor Tree Schema**: Make `house_id` nullable and ensure `area_id` is used for public trees.
-4. **Implement Staff Provisioning**: Create an Edge Function or secure RPC for Super Admin to create `auth.users`.
-5. **Enforce House Verification**: Logic to prevent residents from acting until their house is approved.
+## 2. Remaining Production Blockers / Limitations
+- **Real Payment Gateway Webhook**: Marketplace purchases use an explicitly labelled `SimulatedPaymentOutcome` (`SIM-*`) for demo/testing; a live Stripe/PayFast webhook Edge Function is required before processing real money.
+- **Private Storage Signed URLs**: Document uploads store file references/paths; production deployment should configure private Supabase Storage buckets with short-lived signed URLs.
+- **SQL Migration Execution**: `supabase/migrations/pool.sql` and `supabase/migrations/20261210_security_and_workflow_hardening.sql` must be applied to the target Supabase project.

@@ -28,22 +28,23 @@ void main() {
       emailOrPhone: 'owner@example.com',
       role: UserRole.superAdmin,
     );
-    final user = await repo.upsertUser(
-      id: 'u1',
-      name: 'Tester',
-      emailOrPhone: 'tester@example.com',
-      role: UserRole.resident,
-    );
     final soc = await repo.createSociety(
       name: 'Test Soc',
       city: 'Lahore',
       actorId: superAdmin.id,
     );
+    final user = await repo.upsertUser(
+      id: 'u1',
+      name: 'Tester',
+      emailOrPhone: 'tester@example.com',
+      role: UserRole.environmentalOfficer,
+      societyId: soc.id,
+    );
     final house = await repo.createHouse(
       societyId: soc.id,
       houseNo: '1',
       ownerName: 'Tester',
-      userId: user.id,
+      userId: superAdmin.id,
     );
     final tree = await repo.addTree(
       houseId: house.id,

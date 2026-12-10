@@ -5,7 +5,9 @@ import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../data/repositories/carbon_repository_workflows.dart';
 import '../../domain/models/domain_enums.dart';
+import '../../domain/services/authorization_service.dart';
 import '../providers/app_providers.dart';
 import '../widgets/platform_image.dart';
 
@@ -137,7 +139,9 @@ class _AddEditTreeScreenState extends ConsumerState<AddEditTreeScreen> {
 
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
-    final userId = ref.read(sessionProvider).value?.user?.id ?? 'local_user';
+    final session = ref.read(sessionProvider).value;
+    final userId = session?.user?.id ?? 'local_user';
+    final role = session?.role ?? UserRole.resident;
     setState(() => _saving = true);
 
     try {
@@ -163,7 +167,7 @@ class _AddEditTreeScreenState extends ConsumerState<AddEditTreeScreen> {
         );
         ref.read(refreshCounterProvider.notifier).bump();
         if (mounted) context.pop();
-      } else {
+      } else if (AuthorizationService.canAddInventoryTreeDirectly(role)) {
         final created = await repo.addTree(
           houseId: widget.houseId,
           speciesId: _speciesId,
@@ -181,6 +185,44 @@ class _AddEditTreeScreenState extends ConsumerState<AddEditTreeScreen> {
         if (mounted) {
           context.pushReplacement('/tree/${created.id}/measure');
         }
+      } else {
+        final societyId = session?.society?.id;
+        if (societyId == null) {
+          throw StateError('Join a society before submitting a tree request.');
+        }
+        await repo.submitTreeRequest(
+          societyId: societyId,
+          houseId: widget.houseId,
+          requestedBy: userId,
+          speciesId: _speciesId,
+          label: _labelCtrl.text,
+          ownershipType: TreeOwnershipType.privateResident,
+          plantedYear: year,
+          lat: lat,
+          lng: lng,
+          photoUrl: _photoPath,
+          notes: _notesCtrl.text,
+        );
+        try {
+          await ref.read(syncServiceProvider).syncAll(societyId: societyId);
+        } catch (_) {}
+        ref.read(refreshCounterProvider.notifier).bump();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Tree request submitted for Environmental Officer verification.',
+              ),
+            ),
+          );
+          context.pop();
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not save: $e')),
+        );
       }
     } finally {
       if (mounted) setState(() => _saving = false);

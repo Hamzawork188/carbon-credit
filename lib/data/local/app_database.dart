@@ -5,8 +5,22 @@ import '../../domain/models/seed_species.dart';
 
 part 'app_database.g.dart';
 
+class Pools extends Table {
+  TextColumn get id => text()();
+  TextColumn get name => text()();
+  TextColumn get region => text().withDefault(const Constant(''))();
+  TextColumn get country => text().withDefault(const Constant('Pakistan'))();
+  DateTimeColumn get createdAt => dateTime()();
+  DateTimeColumn get updatedAt => dateTime()();
+  BoolColumn get synced => boolean().withDefault(const Constant(false))();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
 class Societies extends Table {
   TextColumn get id => text()();
+  TextColumn get poolId => text().nullable()();
   TextColumn get name => text()();
   TextColumn get city => text()();
   TextColumn get country => text().withDefault(const Constant('Pakistan'))();
@@ -28,6 +42,7 @@ class Users extends Table {
   TextColumn get phone => text().withDefault(const Constant(''))();
   TextColumn get role => text().withDefault(const Constant('resident'))();
   TextColumn get societyId => text().nullable()();
+  TextColumn get poolId => text().nullable()();
   TextColumn get status => text().withDefault(const Constant('active'))();
   BoolColumn get emailVerified =>
       boolean().withDefault(const Constant(false))();
@@ -74,6 +89,7 @@ class Houses extends Table {
   TextColumn get streetNo => text().withDefault(const Constant(''))();
   TextColumn get propertyAddress => text().withDefault(const Constant(''))();
   TextColumn get ownerName => text()();
+  TextColumn get type => text().withDefault(const Constant('home'))();
   TextColumn get ownershipStatus =>
       text().withDefault(const Constant('owner'))();
   TextColumn get verificationStatus =>
@@ -597,6 +613,7 @@ class AuditLogs extends Table {
 
 @DriftDatabase(
   tables: [
+    Pools,
     Societies,
     Users,
     ResidentProfiles,
@@ -633,7 +650,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 5;
+  int get schemaVersion => 6;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -703,6 +720,12 @@ class AppDatabase extends _$AppDatabase {
           if (from < 5) {
             await m.addColumn(users, users.username);
             await m.addColumn(trees, trees.isDemoData);
+          }
+          if (from < 6) {
+            await m.createTable(pools);
+            await m.addColumn(societies, societies.poolId);
+            await m.addColumn(users, users.poolId);
+            await m.addColumn(houses, houses.type);
           }
         },
       );

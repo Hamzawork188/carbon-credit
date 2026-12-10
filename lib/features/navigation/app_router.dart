@@ -2,10 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../domain/services/authorization_service.dart';
 import '../auth/landing_screen.dart';
 import '../auth/login_screen.dart';
+import '../dashboard/society_dashboard_screen.dart';
 import '../house/house_detail_screen.dart';
 import '../measurement/measure_tree_screen.dart';
+import '../pool/pool_dashboard_screen.dart';
 import '../providers/app_providers.dart';
 import '../reports/estimated_credits_info_screen.dart';
 import '../society/society_onboarding_screen.dart';
@@ -33,6 +36,9 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         return loc == '/society-onboarding' ? null : '/society-onboarding';
       }
       if (loc == '/login' || loc == '/society-onboarding') {
+        return '/';
+      }
+      if (!AuthorizationService.canAccessRoute(session.role, loc)) {
         return '/';
       }
       return null;
@@ -88,6 +94,18 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/credits-info',
         builder: (_, _) => const EstimatedCreditsInfoScreen(),
+      ),
+      GoRoute(
+        path: '/pool/:poolId',
+        builder: (_, state) => PoolDashboardScreen(
+          poolId: state.pathParameters['poolId']!,
+        ),
+      ),
+      GoRoute(
+        path: '/group/:societyId',
+        builder: (_, state) => SocietyDashboardScreen(
+          societyId: state.pathParameters['societyId']!,
+        ),
       ),
     ],
   );

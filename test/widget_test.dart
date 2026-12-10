@@ -1,4 +1,6 @@
 import 'package:carbon_credit/data/local/app_database.dart';
+import 'package:carbon_credit/data/repositories/carbon_repository.dart';
+import 'package:carbon_credit/domain/models/domain_enums.dart';
 import 'package:carbon_credit/features/providers/app_providers.dart';
 import 'package:carbon_credit/main.dart';
 import 'package:drift/native.dart';
@@ -8,8 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
-  testWidgets(
-      'TreeCarbonApp renders LoginScreen and launches sample society demo',
+  testWidgets('TreeCarbonApp renders cloud-only LoginScreen',
       (WidgetTester tester) async {
     SharedPreferences.setMockInitialValues({});
     final db = AppDatabase(NativeDatabase.memory());
@@ -28,27 +29,52 @@ void main() {
 
     expect(find.text('Tree Carbon Capture'), findsOneWidget);
     expect(find.text('Sign Up / Sign In'), findsOneWidget);
-
-    final demoBtn = find.widgetWithText(OutlinedButton, 'Society Admin');
-    await tester.ensureVisible(demoBtn);
-    await tester.pumpAndSettle();
-    await tester.tap(demoBtn);
-    await tester.pumpAndSettle();
-
-    expect(find.textContaining('Model Green Society'), findsWidgets);
-    await tester.scrollUntilVisible(
-      find.textContaining('House 14-B, Sector G'),
-      200,
-      scrollable: find.byType(Scrollable).first,
-    );
-    expect(find.textContaining('House 14-B, Sector G'), findsOneWidget);
+    expect(find.text('Offline'), findsNothing);
+    expect(find.textContaining('demo accounts'), findsNothing);
   });
 
-  testWidgets('Buyer demo routes directly to Marketplace without society onboarding',
+  testWidgets('Authenticated Pool Admin routes directly to Pool Overview',
       (WidgetTester tester) async {
-    SharedPreferences.setMockInitialValues({});
     final db = AppDatabase(NativeDatabase.memory());
     addTearDown(() => db.close());
+
+    final repo = CarbonRepository(db);
+    final superAdmin = await repo.upsertUser(
+      id: 'super-1',
+      name: 'Super Admin',
+      emailOrPhone: 'super@carbon.pk',
+      role: UserRole.superAdmin,
+    );
+    final pool = await repo.createPool(
+      name: 'National Urban Pool',
+      region: 'Punjab',
+      country: 'Pakistan',
+      actorId: superAdmin.id,
+    );
+    final society = await repo.createSociety(
+      name: 'Green Estate',
+      city: 'Lahore',
+      poolId: pool.id,
+      actorId: superAdmin.id,
+    );
+    await repo.createHouse(
+      societyId: society.id,
+      houseNo: 'F-10',
+      ownerName: 'Mill Corp',
+      type: UnitType.factory,
+      verificationStatus: HouseVerificationStatus.approved,
+      userId: superAdmin.id,
+      linkCreator: false,
+    );
+    final poolAdmin = await repo.upsertUser(
+      id: 'pool-admin-1',
+      name: 'Pool Overseer',
+      emailOrPhone: 'pooladmin@carbon.pk',
+      role: UserRole.poolAdmin,
+      poolId: pool.id,
+    );
+
+    SharedPreferences.setMockInitialValues({'active_user_id': poolAdmin.id});
 
     await tester.pumpWidget(
       ProviderScope(
@@ -61,14 +87,13 @@ void main() {
 
     await tester.pumpAndSettle();
 
-    final buyerBtn =
-        find.widgetWithText(OutlinedButton, 'Carbon Credit Buyer');
-    await tester.ensureVisible(buyerBtn);
-    await tester.pumpAndSettle();
-    await tester.tap(buyerBtn);
-    await tester.pumpAndSettle();
-
-    expect(find.text('Carbon Credit Marketplace'), findsOneWidget);
-    expect(find.textContaining('Green Society Urban Canopy'), findsOneWidget);
+    expect(find.text('Pool Overview'), findsWidgets);
+    expect(find.text('National Urban Pool'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Green Estate'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Green Estate'), findsOneWidget);
   });
 }

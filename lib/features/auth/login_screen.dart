@@ -7,7 +7,7 @@ import '../../domain/models/domain_enums.dart';
 import '../providers/app_providers.dart';
 import '../widgets/password_field.dart';
 
-enum _AuthMode { cloudEmail, phoneOtp, offlineLocal }
+enum _AuthMode { cloudEmail, phoneOtp }
 
 class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({super.key});
@@ -60,25 +60,16 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
     try {
       final hasSupabase = ref.read(supabaseClientProvider) != null;
-      final effectiveMode = hasSupabase ? _mode : _AuthMode.offlineLocal;
+      if (!hasSupabase) {
+        if (mounted) {
+          setState(() => _statusMessage = 'Cloud authentication is not configured.');
+        }
+        return;
+      }
       final notifier = ref.read(sessionProvider.notifier);
       String? msg;
 
-      if (effectiveMode == _AuthMode.offlineLocal) {
-        msg = await notifier.signInLocal(
-          name: _nameController.text,
-          emailOrPhone: _contactController.text,
-          phone: _phoneController.text,
-          role: _selectedRole,
-          buyerType: _buyerType,
-          organizationName: _orgController.text,
-          country: _countryController.text,
-          address: _addressController.text,
-          contactPerson: _contactPersonController.text,
-          password: _passwordController.text,
-          isSignUp: _isSignUp,
-        );
-      } else if (effectiveMode == _AuthMode.cloudEmail) {
+      if (_mode == _AuthMode.cloudEmail) {
         msg = await notifier.signInWithSupabaseEmail(
           email: _contactController.text,
           password: _passwordController.text,
@@ -122,48 +113,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     }
   }
 
-  /// Seeds the deterministic demo dataset (if needed) and signs in the selected
-  /// demo role through the same offline authentication path as a real user.
-  Future<void> _demoLogin(UserRole role) async {
-    if (_loading) return;
-    setState(() {
-      _loading = true;
-      _statusMessage = null;
-    });
-    try {
-      await ref.read(sessionProvider.notifier).seedTestingDataset();
-      final (email, password) = switch (role) {
-        UserRole.superAdmin => ('superadmin@carbonplatform.test', 'superadmin@123'),
-        UserRole.societyAdmin => ('admin@carbonplatform.test', 'admin@123'),
-        UserRole.environmentalOfficer => ('officer@carbonplatform.test', 'officer@123'),
-        UserRole.carbonCreditBuyer => ('buyer@carbonplatform.test', 'buyer@123'),
-        UserRole.resident => ('resident@carbonplatform.test', 'resident@123'),
-      };
-      final msg = await ref.read(sessionProvider.notifier).signInLocal(
-            name: '',
-            emailOrPhone: email,
-            password: password,
-            isSignUp: false,
-          );
-      if (msg != null && mounted) {
-        setState(() => _statusMessage = msg);
-      }
-    } catch (e) {
-      if (mounted) setState(() => _statusMessage = 'Demo sign-in failed: $e');
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final hasSupabase = ref.watch(supabaseClientProvider) != null;
-    final effectiveMode = hasSupabase ? _mode : _AuthMode.offlineLocal;
     if (!_selectedRole.canPublicSelfRegister) {
       _selectedRole = UserRole.resident;
     }
-    final showPassword =
-        effectiveMode != _AuthMode.phoneOtp && !(_isSignUp && !hasSupabase);
+    final showPassword = _mode != _AuthMode.phoneOtp;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Sign Up / Sign In')),
@@ -203,11 +159,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                   ButtonSegment(
                                       value: _AuthMode.phoneOtp,
                                       label: Text('Phone OTP')),
-                                  ButtonSegment(
-                                      value: _AuthMode.offlineLocal,
-                                      label: Text('Offline')),
                                 ],
-                                selected: {effectiveMode},
+                                selected: {_mode},
                                 onSelectionChanged: (sel) => setState(() {
                                   _mode = sel.first;
                                   _otpSent = false;
@@ -282,22 +235,23 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                             ],
                             TextFormField(
                               controller: _contactController,
-                              keyboardType: effectiveMode == _AuthMode.phoneOtp
+                              keyboardType: _mode == _AuthMode.phoneOtp
                                   ? TextInputType.phone
                                   : TextInputType.emailAddress,
                               decoration: InputDecoration(
-                                labelText: effectiveMode == _AuthMode.phoneOtp
+                                labelText: _mode == _AuthMode.phoneOtp
                                     ? 'Phone'
                                     : 'Username or Email *',
-                                hintText:
-                                    'superadmin / admin / officer / resident / buyer',
+                                hintText: _mode == _AuthMode.phoneOtp
+                                    ? '+92...'
+                                    : 'you@example.com',
                                 prefixIcon: const Icon(Icons.alternate_email),
                               ),
                               validator: (v) {
                                 final value = v?.trim() ?? '';
                                 if (value.isEmpty) return 'Required';
                                 if (_isSignUp &&
-                                    effectiveMode == _AuthMode.cloudEmail &&
+                                    _mode == _AuthMode.cloudEmail &&
                                     !value.contains('@')) {
                                   return 'Enter a valid email address';
                                 }
@@ -305,7 +259,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                               },
                             ),
                             if (_isSignUp &&
-                                effectiveMode != _AuthMode.phoneOtp) ...[
+                                _mode != _AuthMode.phoneOtp) ...[
                               const SizedBox(height: 12),
                               TextFormField(
                                 controller: _phoneController,
@@ -322,10 +276,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                 controller: _passwordController,
                                 labelText: 'Password',
                                 validator: (v) {
-                                  if (_isSignUp && effectiveMode == _AuthMode.offlineLocal) {
-                                    // Offline demo sign-up may omit a password.
-                                    return null;
-                                  }
                                   if (!_isSignUp && (v == null || v.length < 6)) {
                                     return 'Minimum 6 characters';
                                   }
@@ -333,7 +283,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                 },
                               ),
                             ],
-                            if (effectiveMode == _AuthMode.phoneOtp) ...[
+                            if (_mode == _AuthMode.phoneOtp) ...[
                               if (_otpSent) ...[
                                 const SizedBox(height: 12),
                                 TextFormField(
@@ -387,33 +337,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       ),
                     ),
                   ),
-                  if (AppConstants.enableTestingSeed) ...[
-                    const SizedBox(height: 20),
-                    Text(
-                      'One-click demo accounts (seeds sample data)',
-                      textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.titleSmall,
-                    ),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      alignment: WrapAlignment.center,
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        for (final role in const [
-                          UserRole.superAdmin,
-                          UserRole.societyAdmin,
-                          UserRole.environmentalOfficer,
-                          UserRole.resident,
-                          UserRole.carbonCreditBuyer,
-                        ])
-                          OutlinedButton(
-                            onPressed: _loading ? null : () => _demoLogin(role),
-                            child: Text(role.label),
-                          ),
-                      ],
-                    ),
-                  ],
                 ],
               ),
             ),

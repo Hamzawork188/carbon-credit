@@ -23,15 +23,15 @@ class AppConstants {
   static const double maxPlausibleAnnualDbhGrowthCm = 5.0;
   static const double maxPlausibleAnnualHeightGrowthM = 3.0;
 
-  // Testing Mode toggles (disable before production deployment)
-  static const bool enableTestingSeed = true;
+  // Testing Mode toggles (disabled: cloud-only authentication)
+  static const bool enableTestingSeed = false;
   static const bool defaultTestingNoCnicMode = true;
   // Manual role switching is permanently disabled to prevent privilege escalation.
   static const bool enableDemoRoleSwitcher = false;
 
   // Mandatory legal/honesty label (FR-23)
   static const String estimatedCreditLabel =
-      'Estimated Carbon Credits (not certified, not tradeable)';
+      'Estimated (not certified, not tradeable)';
   static const String estimatedCreditLabelUr =
-      'تخمینی کاربن کریڈٹس (غیر تصدیق شدہ، ناقابلِ تجارت)';
+      'تخمینی (غیر تصدیق شدہ، ناقابلِ تجارت)';
 }

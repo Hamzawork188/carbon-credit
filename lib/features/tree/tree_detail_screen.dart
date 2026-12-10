@@ -28,10 +28,11 @@ class TreeDetailScreen extends ConsumerWidget {
         actions: [
           treeAsync.when(
             data: (tree) {
+              final isPoolAdmin = session?.role.isPoolAdmin ?? false;
               final residentLocked =
                   session?.role == UserRole.resident &&
                       tree.verificationStatus == TreeVerificationStatus.verified;
-              if (residentLocked || tree.houseId == null) {
+              if (isPoolAdmin || residentLocked || tree.houseId == null) {
                 return const SizedBox.shrink();
               }
               return IconButton(

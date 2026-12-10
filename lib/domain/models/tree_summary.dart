@@ -124,8 +124,10 @@ class HouseSummary {
     required this.stockRangeTonnes,
     required this.annualCaptureKg,
     required this.annualCaptureTonnes,
-    required this.hasModelledFlux,
+    this.hasModelledFlux = false,
     required this.trees,
+    this.type = UnitType.home,
+    this.creditEstimate,
     this.streetNo = '',
     this.propertyAddress = '',
     this.ownershipStatus = PropertyOwnershipStatus.owner,
@@ -148,6 +150,8 @@ class HouseSummary {
   final double annualCaptureTonnes;
   final bool hasModelledFlux;
   final List<TreeSummary> trees;
+  final UnitType type;
+  final CreditEstimateResult? creditEstimate;
   final String streetNo;
   final String propertyAddress;
   final PropertyOwnershipStatus ownershipStatus;
@@ -158,8 +162,12 @@ class HouseSummary {
   double get stockCarbonKg => stockCo2eKg / AppConstants.co2ToCarbonFactor;
   double get stockCarbonTonnes => stockCarbonKg / 1000.0;
 
-  String get displayName =>
-      block.trim().isEmpty ? 'House $houseNo' : 'House $houseNo, $block';
+  String get displayName {
+    final prefix = type == UnitType.factory ? 'Factory' : 'House';
+    return block.trim().isEmpty
+        ? '$prefix $houseNo'
+        : '$prefix $houseNo, $block';
+  }
 }
 
 class SocietySummary {
@@ -169,6 +177,7 @@ class SocietySummary {
     required this.city,
     required this.country,
     required this.inviteCode,
+    this.poolId,
     required this.houseCount,
     required this.aliveTreeCount,
     required this.stockCo2eKg,
@@ -197,6 +206,7 @@ class SocietySummary {
   final String city;
   final String country;
   final String inviteCode;
+  final String? poolId;
   final int houseCount;
   final int aliveTreeCount;
   final double stockCo2eKg;
@@ -218,6 +228,45 @@ class SocietySummary {
   final int privateTreeCount;
   final int pendingRequestsCount;
   final int openComplaintsCount;
+
+  double get stockCarbonKg => stockCo2eKg / AppConstants.co2ToCarbonFactor;
+  double get stockCarbonTonnes => stockCarbonKg / 1000.0;
+}
+
+class PoolSummary {
+  const PoolSummary({
+    required this.poolId,
+    required this.name,
+    required this.region,
+    required this.country,
+    required this.groupCount,
+    required this.unitCount,
+    required this.aliveTreeCount,
+    required this.stockCo2eKg,
+    required this.stockCo2eTonnes,
+    required this.stockRangeTonnes,
+    required this.annualCaptureKg,
+    required this.annualCaptureTonnes,
+    required this.hasModelledFlux,
+    required this.creditEstimate,
+    required this.groups,
+  });
+
+  final String poolId;
+  final String name;
+  final String region;
+  final String country;
+  final int groupCount;
+  final int unitCount;
+  final int aliveTreeCount;
+  final double stockCo2eKg;
+  final double stockCo2eTonnes;
+  final CarbonEstimateRange stockRangeTonnes;
+  final double annualCaptureKg;
+  final double annualCaptureTonnes;
+  final bool hasModelledFlux;
+  final CreditEstimateResult creditEstimate;
+  final List<SocietySummary> groups;
 
   double get stockCarbonKg => stockCo2eKg / AppConstants.co2ToCarbonFactor;
   double get stockCarbonTonnes => stockCarbonKg / 1000.0;

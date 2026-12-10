@@ -13,6 +13,7 @@ import '../emissions/emissions_and_projects_screen.dart';
 import '../home/home_screen.dart';
 import '../marketplace/marketplace_screen.dart';
 import '../notifications/notifications_screen.dart';
+import '../pool/pool_dashboard_screen.dart';
 import '../providers/app_providers.dart';
 import '../settings/settings_screen.dart';
 import '../workflows/areas_and_requests_screen.dart';
@@ -112,21 +113,6 @@ class _MainShellState extends ConsumerState<MainShell> {
             selectedIcon: Icons.workspace_premium,
             page: EmissionsAndProjectsScreen(initialTab: 1),
           ),
-          _NavDestinationItem(
-            id: 'dashboard',
-            label: l10n.t('dashboard'),
-            icon: Icons.analytics_outlined,
-            selectedIcon: Icons.analytics,
-            page: const SocietyDashboardScreen(),
-          ),
-          const _NavDestinationItem(
-            id: 'workflows',
-            label: 'Areas & Requests',
-            icon: Icons.nature_people_outlined,
-            selectedIcon: Icons.nature_people,
-            page: AreasAndRequestsScreen(),
-          ),
-          calculatorItem,
           notificationsItem,
           settingsItem,
         ];
@@ -135,7 +121,7 @@ class _MainShellState extends ConsumerState<MainShell> {
         return [
           _NavDestinationItem(
             id: 'primary',
-            label: l10n.t('dashboard'),
+            label: 'Group / Estate',
             icon: Icons.analytics_outlined,
             selectedIcon: Icons.analytics,
             page: const SocietyDashboardScreen(),
@@ -176,6 +162,19 @@ class _MainShellState extends ConsumerState<MainShell> {
             page: MarketplaceScreen(),
           ),
           calculatorItem,
+          notificationsItem,
+          settingsItem,
+        ];
+
+      case UserRole.poolAdmin:
+        return [
+          const _NavDestinationItem(
+            id: 'primary',
+            label: 'Pool Overview',
+            icon: Icons.workspaces_outlined,
+            selectedIcon: Icons.workspaces,
+            page: PoolDashboardScreen(),
+          ),
           notificationsItem,
           settingsItem,
         ];
@@ -245,13 +244,6 @@ class _MainShellState extends ConsumerState<MainShell> {
             selectedIcon: Icons.volunteer_activism,
             page: CampaignsScreen(),
           ),
-          _NavDestinationItem(
-            id: 'dashboard',
-            label: 'Society Stats',
-            icon: Icons.analytics_outlined,
-            selectedIcon: Icons.analytics,
-            page: const SocietyDashboardScreen(),
-          ),
           calculatorItem,
           notificationsItem,
           settingsItem,
@@ -273,7 +265,6 @@ class _MainShellState extends ConsumerState<MainShell> {
             selectedIcon: Icons.workspace_premium,
             page: EmissionsAndProjectsScreen(initialTab: 1),
           ),
-          calculatorItem,
           notificationsItem,
           settingsItem,
         ];

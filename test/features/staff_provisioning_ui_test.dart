@@ -1,4 +1,6 @@
 ﻿import 'package:carbon_credit/data/local/app_database.dart';
+import 'package:carbon_credit/data/repositories/carbon_repository.dart';
+import 'package:carbon_credit/domain/models/domain_enums.dart';
 import 'package:carbon_credit/features/providers/app_providers.dart';
 import 'package:carbon_credit/features/widgets/password_field.dart';
 import 'package:carbon_credit/main.dart';
@@ -10,9 +12,22 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   testWidgets('Super Admin provisions a staff account through the dialog', (tester) async {
-    SharedPreferences.setMockInitialValues({});
     final db = AppDatabase(NativeDatabase.memory());
     addTearDown(() => db.close());
+
+    final repo = CarbonRepository(db);
+    final superAdmin = await repo.upsertUser(
+      id: 'super-1',
+      name: 'Platform Super Admin',
+      emailOrPhone: 'super@carbon.pk',
+      role: UserRole.superAdmin,
+    );
+    await repo.createSociety(
+      name: 'Test Group',
+      city: 'Lahore',
+      actorId: superAdmin.id,
+    );
+    SharedPreferences.setMockInitialValues({'active_user_id': superAdmin.id});
 
     await tester.pumpWidget(
       ProviderScope(
@@ -20,12 +35,6 @@ void main() {
         child: const TreeCarbonApp(),
       ),
     );
-    await tester.pumpAndSettle();
-
-    final superBtn = find.widgetWithText(OutlinedButton, 'Super Admin');
-    await tester.ensureVisible(superBtn);
-    await tester.pumpAndSettle();
-    await tester.tap(superBtn);
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('Platform Console'));

@@ -94,9 +94,22 @@ class _TreeRequestsTab extends ConsumerWidget {
     final user = session?.user;
     if (society == null || user == null) return;
     final speciesList = await ref.read(speciesListProvider.future);
-    final houses = await ref.read(myHousesProvider.future);
+    final allHouses = await ref.read(myHousesProvider.future);
+    final houses = allHouses
+        .where((h) => h.verificationStatus == HouseVerificationStatus.approved)
+        .toList();
     final areas = await ref.read(societyAreasProvider.future);
     if (!context.mounted) return;
+    if (session?.role == UserRole.resident && houses.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Your unit must be approved by Group / Estate Admin before you can submit a tree request.',
+          ),
+        ),
+      );
+      return;
+    }
 
     final labelCtrl = TextEditingController();
     final circCtrl = TextEditingController(text: '45');
@@ -158,7 +171,7 @@ class _TreeRequestsTab extends ConsumerWidget {
                           .map((h) => DropdownMenuItem(
                                 value: h.houseId,
                                 child: Text(
-                                    '${h.houseNo} ${h.block} (${h.ownerName})'),
+                                    '${h.displayName} (${h.ownerName})'),
                               ))
                           .toList(),
                       onChanged: (v) => setLocal(() => selectedHouseId = v),
@@ -221,24 +234,37 @@ class _TreeRequestsTab extends ConsumerWidget {
                   if (labelCtrl.text.trim().isEmpty || circ <= 0 || h <= 0) {
                     return;
                   }
-                  await ref.read(repositoryProvider).submitTreeRequest(
-                        societyId: society.id,
-                        houseId: ownership == TreeOwnershipType.privateResident
-                            ? selectedHouseId
-                            : null,
-                        areaId: ownership == TreeOwnershipType.publicSociety
-                            ? selectedAreaId
-                            : null,
-                        requestedBy: user.id,
-                        speciesId: selectedSpecies,
-                        label: labelCtrl.text.trim(),
-                        ownershipType: ownership,
-                        estimatedCircumferenceCm: circ,
-                        estimatedHeightM: h,
-                        notes: notesCtrl.text.trim(),
-                      );
-                  ref.read(refreshCounterProvider.notifier).bump();
-                  if (ctx.mounted) Navigator.pop(ctx);
+                    try {
+                      await ref.read(repositoryProvider).submitTreeRequest(
+                            societyId: society.id,
+                            houseId: ownership == TreeOwnershipType.privateResident
+                                ? selectedHouseId
+                                : null,
+                            areaId: ownership == TreeOwnershipType.publicSociety
+                                ? selectedAreaId
+                                : null,
+                            requestedBy: user.id,
+                            speciesId: selectedSpecies,
+                            label: labelCtrl.text.trim(),
+                            ownershipType: ownership,
+                            estimatedCircumferenceCm: circ,
+                            estimatedHeightM: h,
+                            notes: notesCtrl.text.trim(),
+                          );
+                      try {
+                        await ref
+                            .read(syncServiceProvider)
+                            .syncAll(societyId: society.id);
+                      } catch (_) {}
+                      ref.read(refreshCounterProvider.notifier).bump();
+                      if (ctx.mounted) Navigator.pop(ctx);
+                    } catch (e) {
+                      if (ctx.mounted) {
+                        ScaffoldMessenger.of(ctx).showSnackBar(
+                          SnackBar(content: Text('$e')),
+                        );
+                      }
+                    }
                 },
                 child: const Text('Submit Request'),
               ),

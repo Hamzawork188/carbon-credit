@@ -3,6 +3,453 @@
 part of 'app_database.dart';
 
 // ignore_for_file: type=lint
+class $PoolsTable extends Pools with TableInfo<$PoolsTable, Pool> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $PoolsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _nameMeta = const VerificationMeta('name');
+  @override
+  late final GeneratedColumn<String> name = GeneratedColumn<String>(
+    'name',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _regionMeta = const VerificationMeta('region');
+  @override
+  late final GeneratedColumn<String> region = GeneratedColumn<String>(
+    'region',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _countryMeta = const VerificationMeta(
+    'country',
+  );
+  @override
+  late final GeneratedColumn<String> country = GeneratedColumn<String>(
+    'country',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('Pakistan'),
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> createdAt = GeneratedColumn<DateTime>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> updatedAt = GeneratedColumn<DateTime>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _syncedMeta = const VerificationMeta('synced');
+  @override
+  late final GeneratedColumn<bool> synced = GeneratedColumn<bool>(
+    'synced',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("synced" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    name,
+    region,
+    country,
+    createdAt,
+    updatedAt,
+    synced,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'pools';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<Pool> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('name')) {
+      context.handle(
+        _nameMeta,
+        name.isAcceptableOrUnknown(data['name']!, _nameMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_nameMeta);
+    }
+    if (data.containsKey('region')) {
+      context.handle(
+        _regionMeta,
+        region.isAcceptableOrUnknown(data['region']!, _regionMeta),
+      );
+    }
+    if (data.containsKey('country')) {
+      context.handle(
+        _countryMeta,
+        country.isAcceptableOrUnknown(data['country']!, _countryMeta),
+      );
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    if (data.containsKey('synced')) {
+      context.handle(
+        _syncedMeta,
+        synced.isAcceptableOrUnknown(data['synced']!, _syncedMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  Pool map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return Pool(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      name: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}name'],
+      )!,
+      region: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}region'],
+      )!,
+      country: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}country'],
+      )!,
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}created_at'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}updated_at'],
+      )!,
+      synced: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}synced'],
+      )!,
+    );
+  }
+
+  @override
+  $PoolsTable createAlias(String alias) {
+    return $PoolsTable(attachedDatabase, alias);
+  }
+}
+
+class Pool extends DataClass implements Insertable<Pool> {
+  final String id;
+  final String name;
+  final String region;
+  final String country;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+  final bool synced;
+  const Pool({
+    required this.id,
+    required this.name,
+    required this.region,
+    required this.country,
+    required this.createdAt,
+    required this.updatedAt,
+    required this.synced,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['name'] = Variable<String>(name);
+    map['region'] = Variable<String>(region);
+    map['country'] = Variable<String>(country);
+    map['created_at'] = Variable<DateTime>(createdAt);
+    map['updated_at'] = Variable<DateTime>(updatedAt);
+    map['synced'] = Variable<bool>(synced);
+    return map;
+  }
+
+  PoolsCompanion toCompanion(bool nullToAbsent) {
+    return PoolsCompanion(
+      id: Value(id),
+      name: Value(name),
+      region: Value(region),
+      country: Value(country),
+      createdAt: Value(createdAt),
+      updatedAt: Value(updatedAt),
+      synced: Value(synced),
+    );
+  }
+
+  factory Pool.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return Pool(
+      id: serializer.fromJson<String>(json['id']),
+      name: serializer.fromJson<String>(json['name']),
+      region: serializer.fromJson<String>(json['region']),
+      country: serializer.fromJson<String>(json['country']),
+      createdAt: serializer.fromJson<DateTime>(json['createdAt']),
+      updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
+      synced: serializer.fromJson<bool>(json['synced']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'name': serializer.toJson<String>(name),
+      'region': serializer.toJson<String>(region),
+      'country': serializer.toJson<String>(country),
+      'createdAt': serializer.toJson<DateTime>(createdAt),
+      'updatedAt': serializer.toJson<DateTime>(updatedAt),
+      'synced': serializer.toJson<bool>(synced),
+    };
+  }
+
+  Pool copyWith({
+    String? id,
+    String? name,
+    String? region,
+    String? country,
+    DateTime? createdAt,
+    DateTime? updatedAt,
+    bool? synced,
+  }) => Pool(
+    id: id ?? this.id,
+    name: name ?? this.name,
+    region: region ?? this.region,
+    country: country ?? this.country,
+    createdAt: createdAt ?? this.createdAt,
+    updatedAt: updatedAt ?? this.updatedAt,
+    synced: synced ?? this.synced,
+  );
+  Pool copyWithCompanion(PoolsCompanion data) {
+    return Pool(
+      id: data.id.present ? data.id.value : this.id,
+      name: data.name.present ? data.name.value : this.name,
+      region: data.region.present ? data.region.value : this.region,
+      country: data.country.present ? data.country.value : this.country,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+      synced: data.synced.present ? data.synced.value : this.synced,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('Pool(')
+          ..write('id: $id, ')
+          ..write('name: $name, ')
+          ..write('region: $region, ')
+          ..write('country: $country, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('synced: $synced')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(id, name, region, country, createdAt, updatedAt, synced);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is Pool &&
+          other.id == this.id &&
+          other.name == this.name &&
+          other.region == this.region &&
+          other.country == this.country &&
+          other.createdAt == this.createdAt &&
+          other.updatedAt == this.updatedAt &&
+          other.synced == this.synced);
+}
+
+class PoolsCompanion extends UpdateCompanion<Pool> {
+  final Value<String> id;
+  final Value<String> name;
+  final Value<String> region;
+  final Value<String> country;
+  final Value<DateTime> createdAt;
+  final Value<DateTime> updatedAt;
+  final Value<bool> synced;
+  final Value<int> rowid;
+  const PoolsCompanion({
+    this.id = const Value.absent(),
+    this.name = const Value.absent(),
+    this.region = const Value.absent(),
+    this.country = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.synced = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  PoolsCompanion.insert({
+    required String id,
+    required String name,
+    this.region = const Value.absent(),
+    this.country = const Value.absent(),
+    required DateTime createdAt,
+    required DateTime updatedAt,
+    this.synced = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       name = Value(name),
+       createdAt = Value(createdAt),
+       updatedAt = Value(updatedAt);
+  static Insertable<Pool> custom({
+    Expression<String>? id,
+    Expression<String>? name,
+    Expression<String>? region,
+    Expression<String>? country,
+    Expression<DateTime>? createdAt,
+    Expression<DateTime>? updatedAt,
+    Expression<bool>? synced,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (name != null) 'name': name,
+      if (region != null) 'region': region,
+      if (country != null) 'country': country,
+      if (createdAt != null) 'created_at': createdAt,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (synced != null) 'synced': synced,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  PoolsCompanion copyWith({
+    Value<String>? id,
+    Value<String>? name,
+    Value<String>? region,
+    Value<String>? country,
+    Value<DateTime>? createdAt,
+    Value<DateTime>? updatedAt,
+    Value<bool>? synced,
+    Value<int>? rowid,
+  }) {
+    return PoolsCompanion(
+      id: id ?? this.id,
+      name: name ?? this.name,
+      region: region ?? this.region,
+      country: country ?? this.country,
+      createdAt: createdAt ?? this.createdAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+      synced: synced ?? this.synced,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (name.present) {
+      map['name'] = Variable<String>(name.value);
+    }
+    if (region.present) {
+      map['region'] = Variable<String>(region.value);
+    }
+    if (country.present) {
+      map['country'] = Variable<String>(country.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<DateTime>(createdAt.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<DateTime>(updatedAt.value);
+    }
+    if (synced.present) {
+      map['synced'] = Variable<bool>(synced.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PoolsCompanion(')
+          ..write('id: $id, ')
+          ..write('name: $name, ')
+          ..write('region: $region, ')
+          ..write('country: $country, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('synced: $synced, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 class $SocietiesTable extends Societies
     with TableInfo<$SocietiesTable, Society> {
   @override
@@ -17,6 +464,15 @@ class $SocietiesTable extends Societies
     false,
     type: DriftSqlType.string,
     requiredDuringInsert: true,
+  );
+  static const VerificationMeta _poolIdMeta = const VerificationMeta('poolId');
+  @override
+  late final GeneratedColumn<String> poolId = GeneratedColumn<String>(
+    'pool_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
   );
   static const VerificationMeta _nameMeta = const VerificationMeta('name');
   @override
@@ -107,6 +563,7 @@ class $SocietiesTable extends Societies
   @override
   List<GeneratedColumn> get $columns => [
     id,
+    poolId,
     name,
     city,
     country,
@@ -132,6 +589,12 @@ class $SocietiesTable extends Societies
       context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
     } else if (isInserting) {
       context.missing(_idMeta);
+    }
+    if (data.containsKey('pool_id')) {
+      context.handle(
+        _poolIdMeta,
+        poolId.isAcceptableOrUnknown(data['pool_id']!, _poolIdMeta),
+      );
     }
     if (data.containsKey('name')) {
       context.handle(
@@ -204,6 +667,10 @@ class $SocietiesTable extends Societies
         DriftSqlType.string,
         data['${effectivePrefix}id'],
       )!,
+      poolId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}pool_id'],
+      ),
       name: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}name'],
@@ -247,6 +714,7 @@ class $SocietiesTable extends Societies
 
 class Society extends DataClass implements Insertable<Society> {
   final String id;
+  final String? poolId;
   final String name;
   final String city;
   final String country;
@@ -257,6 +725,7 @@ class Society extends DataClass implements Insertable<Society> {
   final bool synced;
   const Society({
     required this.id,
+    this.poolId,
     required this.name,
     required this.city,
     required this.country,
@@ -270,6 +739,9 @@ class Society extends DataClass implements Insertable<Society> {
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
     map['id'] = Variable<String>(id);
+    if (!nullToAbsent || poolId != null) {
+      map['pool_id'] = Variable<String>(poolId);
+    }
     map['name'] = Variable<String>(name);
     map['city'] = Variable<String>(city);
     map['country'] = Variable<String>(country);
@@ -284,6 +756,9 @@ class Society extends DataClass implements Insertable<Society> {
   SocietiesCompanion toCompanion(bool nullToAbsent) {
     return SocietiesCompanion(
       id: Value(id),
+      poolId: poolId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(poolId),
       name: Value(name),
       city: Value(city),
       country: Value(country),
@@ -302,6 +777,7 @@ class Society extends DataClass implements Insertable<Society> {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return Society(
       id: serializer.fromJson<String>(json['id']),
+      poolId: serializer.fromJson<String?>(json['poolId']),
       name: serializer.fromJson<String>(json['name']),
       city: serializer.fromJson<String>(json['city']),
       country: serializer.fromJson<String>(json['country']),
@@ -317,6 +793,7 @@ class Society extends DataClass implements Insertable<Society> {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return <String, dynamic>{
       'id': serializer.toJson<String>(id),
+      'poolId': serializer.toJson<String?>(poolId),
       'name': serializer.toJson<String>(name),
       'city': serializer.toJson<String>(city),
       'country': serializer.toJson<String>(country),
@@ -330,6 +807,7 @@ class Society extends DataClass implements Insertable<Society> {
 
   Society copyWith({
     String? id,
+    Value<String?> poolId = const Value.absent(),
     String? name,
     String? city,
     String? country,
@@ -340,6 +818,7 @@ class Society extends DataClass implements Insertable<Society> {
     bool? synced,
   }) => Society(
     id: id ?? this.id,
+    poolId: poolId.present ? poolId.value : this.poolId,
     name: name ?? this.name,
     city: city ?? this.city,
     country: country ?? this.country,
@@ -352,6 +831,7 @@ class Society extends DataClass implements Insertable<Society> {
   Society copyWithCompanion(SocietiesCompanion data) {
     return Society(
       id: data.id.present ? data.id.value : this.id,
+      poolId: data.poolId.present ? data.poolId.value : this.poolId,
       name: data.name.present ? data.name.value : this.name,
       city: data.city.present ? data.city.value : this.city,
       country: data.country.present ? data.country.value : this.country,
@@ -369,6 +849,7 @@ class Society extends DataClass implements Insertable<Society> {
   String toString() {
     return (StringBuffer('Society(')
           ..write('id: $id, ')
+          ..write('poolId: $poolId, ')
           ..write('name: $name, ')
           ..write('city: $city, ')
           ..write('country: $country, ')
@@ -384,6 +865,7 @@ class Society extends DataClass implements Insertable<Society> {
   @override
   int get hashCode => Object.hash(
     id,
+    poolId,
     name,
     city,
     country,
@@ -398,6 +880,7 @@ class Society extends DataClass implements Insertable<Society> {
       identical(this, other) ||
       (other is Society &&
           other.id == this.id &&
+          other.poolId == this.poolId &&
           other.name == this.name &&
           other.city == this.city &&
           other.country == this.country &&
@@ -410,6 +893,7 @@ class Society extends DataClass implements Insertable<Society> {
 
 class SocietiesCompanion extends UpdateCompanion<Society> {
   final Value<String> id;
+  final Value<String?> poolId;
   final Value<String> name;
   final Value<String> city;
   final Value<String> country;
@@ -421,6 +905,7 @@ class SocietiesCompanion extends UpdateCompanion<Society> {
   final Value<int> rowid;
   const SocietiesCompanion({
     this.id = const Value.absent(),
+    this.poolId = const Value.absent(),
     this.name = const Value.absent(),
     this.city = const Value.absent(),
     this.country = const Value.absent(),
@@ -433,6 +918,7 @@ class SocietiesCompanion extends UpdateCompanion<Society> {
   });
   SocietiesCompanion.insert({
     required String id,
+    this.poolId = const Value.absent(),
     required String name,
     required String city,
     this.country = const Value.absent(),
@@ -450,6 +936,7 @@ class SocietiesCompanion extends UpdateCompanion<Society> {
        updatedAt = Value(updatedAt);
   static Insertable<Society> custom({
     Expression<String>? id,
+    Expression<String>? poolId,
     Expression<String>? name,
     Expression<String>? city,
     Expression<String>? country,
@@ -462,6 +949,7 @@ class SocietiesCompanion extends UpdateCompanion<Society> {
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
+      if (poolId != null) 'pool_id': poolId,
       if (name != null) 'name': name,
       if (city != null) 'city': city,
       if (country != null) 'country': country,
@@ -476,6 +964,7 @@ class SocietiesCompanion extends UpdateCompanion<Society> {
 
   SocietiesCompanion copyWith({
     Value<String>? id,
+    Value<String?>? poolId,
     Value<String>? name,
     Value<String>? city,
     Value<String>? country,
@@ -488,6 +977,7 @@ class SocietiesCompanion extends UpdateCompanion<Society> {
   }) {
     return SocietiesCompanion(
       id: id ?? this.id,
+      poolId: poolId ?? this.poolId,
       name: name ?? this.name,
       city: city ?? this.city,
       country: country ?? this.country,
@@ -505,6 +995,9 @@ class SocietiesCompanion extends UpdateCompanion<Society> {
     final map = <String, Expression>{};
     if (id.present) {
       map['id'] = Variable<String>(id.value);
+    }
+    if (poolId.present) {
+      map['pool_id'] = Variable<String>(poolId.value);
     }
     if (name.present) {
       map['name'] = Variable<String>(name.value);
@@ -540,6 +1033,7 @@ class SocietiesCompanion extends UpdateCompanion<Society> {
   String toString() {
     return (StringBuffer('SocietiesCompanion(')
           ..write('id: $id, ')
+          ..write('poolId: $poolId, ')
           ..write('name: $name, ')
           ..write('city: $city, ')
           ..write('country: $country, ')
@@ -626,6 +1120,15 @@ class $UsersTable extends Users with TableInfo<$UsersTable, User> {
   @override
   late final GeneratedColumn<String> societyId = GeneratedColumn<String>(
     'society_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _poolIdMeta = const VerificationMeta('poolId');
+  @override
+  late final GeneratedColumn<String> poolId = GeneratedColumn<String>(
+    'pool_id',
     aliasedName,
     true,
     type: DriftSqlType.string,
@@ -802,6 +1305,7 @@ class $UsersTable extends Users with TableInfo<$UsersTable, User> {
     phone,
     role,
     societyId,
+    poolId,
     status,
     emailVerified,
     organizationName,
@@ -874,6 +1378,12 @@ class $UsersTable extends Users with TableInfo<$UsersTable, User> {
       context.handle(
         _societyIdMeta,
         societyId.isAcceptableOrUnknown(data['society_id']!, _societyIdMeta),
+      );
+    }
+    if (data.containsKey('pool_id')) {
+      context.handle(
+        _poolIdMeta,
+        poolId.isAcceptableOrUnknown(data['pool_id']!, _poolIdMeta),
       );
     }
     if (data.containsKey('status')) {
@@ -1013,6 +1523,10 @@ class $UsersTable extends Users with TableInfo<$UsersTable, User> {
         DriftSqlType.string,
         data['${effectivePrefix}society_id'],
       ),
+      poolId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}pool_id'],
+      ),
       status: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}status'],
@@ -1082,6 +1596,7 @@ class User extends DataClass implements Insertable<User> {
   final String phone;
   final String role;
   final String? societyId;
+  final String? poolId;
   final String status;
   final bool emailVerified;
   final String organizationName;
@@ -1103,6 +1618,7 @@ class User extends DataClass implements Insertable<User> {
     required this.phone,
     required this.role,
     this.societyId,
+    this.poolId,
     required this.status,
     required this.emailVerified,
     required this.organizationName,
@@ -1128,6 +1644,9 @@ class User extends DataClass implements Insertable<User> {
     map['role'] = Variable<String>(role);
     if (!nullToAbsent || societyId != null) {
       map['society_id'] = Variable<String>(societyId);
+    }
+    if (!nullToAbsent || poolId != null) {
+      map['pool_id'] = Variable<String>(poolId);
     }
     map['status'] = Variable<String>(status);
     map['email_verified'] = Variable<bool>(emailVerified);
@@ -1158,6 +1677,9 @@ class User extends DataClass implements Insertable<User> {
       societyId: societyId == null && nullToAbsent
           ? const Value.absent()
           : Value(societyId),
+      poolId: poolId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(poolId),
       status: Value(status),
       emailVerified: Value(emailVerified),
       organizationName: Value(organizationName),
@@ -1187,6 +1709,7 @@ class User extends DataClass implements Insertable<User> {
       phone: serializer.fromJson<String>(json['phone']),
       role: serializer.fromJson<String>(json['role']),
       societyId: serializer.fromJson<String?>(json['societyId']),
+      poolId: serializer.fromJson<String?>(json['poolId']),
       status: serializer.fromJson<String>(json['status']),
       emailVerified: serializer.fromJson<bool>(json['emailVerified']),
       organizationName: serializer.fromJson<String>(json['organizationName']),
@@ -1215,6 +1738,7 @@ class User extends DataClass implements Insertable<User> {
       'phone': serializer.toJson<String>(phone),
       'role': serializer.toJson<String>(role),
       'societyId': serializer.toJson<String?>(societyId),
+      'poolId': serializer.toJson<String?>(poolId),
       'status': serializer.toJson<String>(status),
       'emailVerified': serializer.toJson<bool>(emailVerified),
       'organizationName': serializer.toJson<String>(organizationName),
@@ -1241,6 +1765,7 @@ class User extends DataClass implements Insertable<User> {
     String? phone,
     String? role,
     Value<String?> societyId = const Value.absent(),
+    Value<String?> poolId = const Value.absent(),
     String? status,
     bool? emailVerified,
     String? organizationName,
@@ -1262,6 +1787,7 @@ class User extends DataClass implements Insertable<User> {
     phone: phone ?? this.phone,
     role: role ?? this.role,
     societyId: societyId.present ? societyId.value : this.societyId,
+    poolId: poolId.present ? poolId.value : this.poolId,
     status: status ?? this.status,
     emailVerified: emailVerified ?? this.emailVerified,
     organizationName: organizationName ?? this.organizationName,
@@ -1288,6 +1814,7 @@ class User extends DataClass implements Insertable<User> {
       phone: data.phone.present ? data.phone.value : this.phone,
       role: data.role.present ? data.role.value : this.role,
       societyId: data.societyId.present ? data.societyId.value : this.societyId,
+      poolId: data.poolId.present ? data.poolId.value : this.poolId,
       status: data.status.present ? data.status.value : this.status,
       emailVerified: data.emailVerified.present
           ? data.emailVerified.value
@@ -1326,6 +1853,7 @@ class User extends DataClass implements Insertable<User> {
           ..write('phone: $phone, ')
           ..write('role: $role, ')
           ..write('societyId: $societyId, ')
+          ..write('poolId: $poolId, ')
           ..write('status: $status, ')
           ..write('emailVerified: $emailVerified, ')
           ..write('organizationName: $organizationName, ')
@@ -1344,7 +1872,7 @@ class User extends DataClass implements Insertable<User> {
   }
 
   @override
-  int get hashCode => Object.hash(
+  int get hashCode => Object.hashAll([
     id,
     name,
     username,
@@ -1352,6 +1880,7 @@ class User extends DataClass implements Insertable<User> {
     phone,
     role,
     societyId,
+    poolId,
     status,
     emailVerified,
     organizationName,
@@ -1365,7 +1894,7 @@ class User extends DataClass implements Insertable<User> {
     createdAt,
     updatedAt,
     synced,
-  );
+  ]);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -1377,6 +1906,7 @@ class User extends DataClass implements Insertable<User> {
           other.phone == this.phone &&
           other.role == this.role &&
           other.societyId == this.societyId &&
+          other.poolId == this.poolId &&
           other.status == this.status &&
           other.emailVerified == this.emailVerified &&
           other.organizationName == this.organizationName &&
@@ -1400,6 +1930,7 @@ class UsersCompanion extends UpdateCompanion<User> {
   final Value<String> phone;
   final Value<String> role;
   final Value<String?> societyId;
+  final Value<String?> poolId;
   final Value<String> status;
   final Value<bool> emailVerified;
   final Value<String> organizationName;
@@ -1422,6 +1953,7 @@ class UsersCompanion extends UpdateCompanion<User> {
     this.phone = const Value.absent(),
     this.role = const Value.absent(),
     this.societyId = const Value.absent(),
+    this.poolId = const Value.absent(),
     this.status = const Value.absent(),
     this.emailVerified = const Value.absent(),
     this.organizationName = const Value.absent(),
@@ -1445,6 +1977,7 @@ class UsersCompanion extends UpdateCompanion<User> {
     this.phone = const Value.absent(),
     this.role = const Value.absent(),
     this.societyId = const Value.absent(),
+    this.poolId = const Value.absent(),
     this.status = const Value.absent(),
     this.emailVerified = const Value.absent(),
     this.organizationName = const Value.absent(),
@@ -1472,6 +2005,7 @@ class UsersCompanion extends UpdateCompanion<User> {
     Expression<String>? phone,
     Expression<String>? role,
     Expression<String>? societyId,
+    Expression<String>? poolId,
     Expression<String>? status,
     Expression<bool>? emailVerified,
     Expression<String>? organizationName,
@@ -1495,6 +2029,7 @@ class UsersCompanion extends UpdateCompanion<User> {
       if (phone != null) 'phone': phone,
       if (role != null) 'role': role,
       if (societyId != null) 'society_id': societyId,
+      if (poolId != null) 'pool_id': poolId,
       if (status != null) 'status': status,
       if (emailVerified != null) 'email_verified': emailVerified,
       if (organizationName != null) 'organization_name': organizationName,
@@ -1521,6 +2056,7 @@ class UsersCompanion extends UpdateCompanion<User> {
     Value<String>? phone,
     Value<String>? role,
     Value<String?>? societyId,
+    Value<String?>? poolId,
     Value<String>? status,
     Value<bool>? emailVerified,
     Value<String>? organizationName,
@@ -1544,6 +2080,7 @@ class UsersCompanion extends UpdateCompanion<User> {
       phone: phone ?? this.phone,
       role: role ?? this.role,
       societyId: societyId ?? this.societyId,
+      poolId: poolId ?? this.poolId,
       status: status ?? this.status,
       emailVerified: emailVerified ?? this.emailVerified,
       organizationName: organizationName ?? this.organizationName,
@@ -1585,6 +2122,9 @@ class UsersCompanion extends UpdateCompanion<User> {
     }
     if (societyId.present) {
       map['society_id'] = Variable<String>(societyId.value);
+    }
+    if (poolId.present) {
+      map['pool_id'] = Variable<String>(poolId.value);
     }
     if (status.present) {
       map['status'] = Variable<String>(status.value);
@@ -1643,6 +2183,7 @@ class UsersCompanion extends UpdateCompanion<User> {
           ..write('phone: $phone, ')
           ..write('role: $role, ')
           ..write('societyId: $societyId, ')
+          ..write('poolId: $poolId, ')
           ..write('status: $status, ')
           ..write('emailVerified: $emailVerified, ')
           ..write('organizationName: $organizationName, ')
@@ -2266,6 +2807,16 @@ class $HousesTable extends Houses with TableInfo<$HousesTable, House> {
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _typeMeta = const VerificationMeta('type');
+  @override
+  late final GeneratedColumn<String> type = GeneratedColumn<String>(
+    'type',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('home'),
+  );
   static const VerificationMeta _ownershipStatusMeta = const VerificationMeta(
     'ownershipStatus',
   );
@@ -2371,6 +2922,7 @@ class $HousesTable extends Houses with TableInfo<$HousesTable, House> {
     streetNo,
     propertyAddress,
     ownerName,
+    type,
     ownershipStatus,
     verificationStatus,
     rejectionReason,
@@ -2441,6 +2993,12 @@ class $HousesTable extends Houses with TableInfo<$HousesTable, House> {
       );
     } else if (isInserting) {
       context.missing(_ownerNameMeta);
+    }
+    if (data.containsKey('type')) {
+      context.handle(
+        _typeMeta,
+        type.isAcceptableOrUnknown(data['type']!, _typeMeta),
+      );
     }
     if (data.containsKey('ownership_status')) {
       context.handle(
@@ -2543,6 +3101,10 @@ class $HousesTable extends Houses with TableInfo<$HousesTable, House> {
         DriftSqlType.string,
         data['${effectivePrefix}owner_name'],
       )!,
+      type: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}type'],
+      )!,
       ownershipStatus: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}ownership_status'],
@@ -2592,6 +3154,7 @@ class House extends DataClass implements Insertable<House> {
   final String streetNo;
   final String propertyAddress;
   final String ownerName;
+  final String type;
   final String ownershipStatus;
   final String verificationStatus;
   final String? rejectionReason;
@@ -2608,6 +3171,7 @@ class House extends DataClass implements Insertable<House> {
     required this.streetNo,
     required this.propertyAddress,
     required this.ownerName,
+    required this.type,
     required this.ownershipStatus,
     required this.verificationStatus,
     this.rejectionReason,
@@ -2627,6 +3191,7 @@ class House extends DataClass implements Insertable<House> {
     map['street_no'] = Variable<String>(streetNo);
     map['property_address'] = Variable<String>(propertyAddress);
     map['owner_name'] = Variable<String>(ownerName);
+    map['type'] = Variable<String>(type);
     map['ownership_status'] = Variable<String>(ownershipStatus);
     map['verification_status'] = Variable<String>(verificationStatus);
     if (!nullToAbsent || rejectionReason != null) {
@@ -2651,6 +3216,7 @@ class House extends DataClass implements Insertable<House> {
       streetNo: Value(streetNo),
       propertyAddress: Value(propertyAddress),
       ownerName: Value(ownerName),
+      type: Value(type),
       ownershipStatus: Value(ownershipStatus),
       verificationStatus: Value(verificationStatus),
       rejectionReason: rejectionReason == null && nullToAbsent
@@ -2679,6 +3245,7 @@ class House extends DataClass implements Insertable<House> {
       streetNo: serializer.fromJson<String>(json['streetNo']),
       propertyAddress: serializer.fromJson<String>(json['propertyAddress']),
       ownerName: serializer.fromJson<String>(json['ownerName']),
+      type: serializer.fromJson<String>(json['type']),
       ownershipStatus: serializer.fromJson<String>(json['ownershipStatus']),
       verificationStatus: serializer.fromJson<String>(
         json['verificationStatus'],
@@ -2704,6 +3271,7 @@ class House extends DataClass implements Insertable<House> {
       'streetNo': serializer.toJson<String>(streetNo),
       'propertyAddress': serializer.toJson<String>(propertyAddress),
       'ownerName': serializer.toJson<String>(ownerName),
+      'type': serializer.toJson<String>(type),
       'ownershipStatus': serializer.toJson<String>(ownershipStatus),
       'verificationStatus': serializer.toJson<String>(verificationStatus),
       'rejectionReason': serializer.toJson<String?>(rejectionReason),
@@ -2723,6 +3291,7 @@ class House extends DataClass implements Insertable<House> {
     String? streetNo,
     String? propertyAddress,
     String? ownerName,
+    String? type,
     String? ownershipStatus,
     String? verificationStatus,
     Value<String?> rejectionReason = const Value.absent(),
@@ -2739,6 +3308,7 @@ class House extends DataClass implements Insertable<House> {
     streetNo: streetNo ?? this.streetNo,
     propertyAddress: propertyAddress ?? this.propertyAddress,
     ownerName: ownerName ?? this.ownerName,
+    type: type ?? this.type,
     ownershipStatus: ownershipStatus ?? this.ownershipStatus,
     verificationStatus: verificationStatus ?? this.verificationStatus,
     rejectionReason: rejectionReason.present
@@ -2762,6 +3332,7 @@ class House extends DataClass implements Insertable<House> {
           ? data.propertyAddress.value
           : this.propertyAddress,
       ownerName: data.ownerName.present ? data.ownerName.value : this.ownerName,
+      type: data.type.present ? data.type.value : this.type,
       ownershipStatus: data.ownershipStatus.present
           ? data.ownershipStatus.value
           : this.ownershipStatus,
@@ -2791,6 +3362,7 @@ class House extends DataClass implements Insertable<House> {
           ..write('streetNo: $streetNo, ')
           ..write('propertyAddress: $propertyAddress, ')
           ..write('ownerName: $ownerName, ')
+          ..write('type: $type, ')
           ..write('ownershipStatus: $ownershipStatus, ')
           ..write('verificationStatus: $verificationStatus, ')
           ..write('rejectionReason: $rejectionReason, ')
@@ -2812,6 +3384,7 @@ class House extends DataClass implements Insertable<House> {
     streetNo,
     propertyAddress,
     ownerName,
+    type,
     ownershipStatus,
     verificationStatus,
     rejectionReason,
@@ -2832,6 +3405,7 @@ class House extends DataClass implements Insertable<House> {
           other.streetNo == this.streetNo &&
           other.propertyAddress == this.propertyAddress &&
           other.ownerName == this.ownerName &&
+          other.type == this.type &&
           other.ownershipStatus == this.ownershipStatus &&
           other.verificationStatus == this.verificationStatus &&
           other.rejectionReason == this.rejectionReason &&
@@ -2850,6 +3424,7 @@ class HousesCompanion extends UpdateCompanion<House> {
   final Value<String> streetNo;
   final Value<String> propertyAddress;
   final Value<String> ownerName;
+  final Value<String> type;
   final Value<String> ownershipStatus;
   final Value<String> verificationStatus;
   final Value<String?> rejectionReason;
@@ -2867,6 +3442,7 @@ class HousesCompanion extends UpdateCompanion<House> {
     this.streetNo = const Value.absent(),
     this.propertyAddress = const Value.absent(),
     this.ownerName = const Value.absent(),
+    this.type = const Value.absent(),
     this.ownershipStatus = const Value.absent(),
     this.verificationStatus = const Value.absent(),
     this.rejectionReason = const Value.absent(),
@@ -2885,6 +3461,7 @@ class HousesCompanion extends UpdateCompanion<House> {
     this.streetNo = const Value.absent(),
     this.propertyAddress = const Value.absent(),
     required String ownerName,
+    this.type = const Value.absent(),
     this.ownershipStatus = const Value.absent(),
     this.verificationStatus = const Value.absent(),
     this.rejectionReason = const Value.absent(),
@@ -2908,6 +3485,7 @@ class HousesCompanion extends UpdateCompanion<House> {
     Expression<String>? streetNo,
     Expression<String>? propertyAddress,
     Expression<String>? ownerName,
+    Expression<String>? type,
     Expression<String>? ownershipStatus,
     Expression<String>? verificationStatus,
     Expression<String>? rejectionReason,
@@ -2926,6 +3504,7 @@ class HousesCompanion extends UpdateCompanion<House> {
       if (streetNo != null) 'street_no': streetNo,
       if (propertyAddress != null) 'property_address': propertyAddress,
       if (ownerName != null) 'owner_name': ownerName,
+      if (type != null) 'type': type,
       if (ownershipStatus != null) 'ownership_status': ownershipStatus,
       if (verificationStatus != null) 'verification_status': verificationStatus,
       if (rejectionReason != null) 'rejection_reason': rejectionReason,
@@ -2947,6 +3526,7 @@ class HousesCompanion extends UpdateCompanion<House> {
     Value<String>? streetNo,
     Value<String>? propertyAddress,
     Value<String>? ownerName,
+    Value<String>? type,
     Value<String>? ownershipStatus,
     Value<String>? verificationStatus,
     Value<String?>? rejectionReason,
@@ -2965,6 +3545,7 @@ class HousesCompanion extends UpdateCompanion<House> {
       streetNo: streetNo ?? this.streetNo,
       propertyAddress: propertyAddress ?? this.propertyAddress,
       ownerName: ownerName ?? this.ownerName,
+      type: type ?? this.type,
       ownershipStatus: ownershipStatus ?? this.ownershipStatus,
       verificationStatus: verificationStatus ?? this.verificationStatus,
       rejectionReason: rejectionReason ?? this.rejectionReason,
@@ -3001,6 +3582,9 @@ class HousesCompanion extends UpdateCompanion<House> {
     }
     if (ownerName.present) {
       map['owner_name'] = Variable<String>(ownerName.value);
+    }
+    if (type.present) {
+      map['type'] = Variable<String>(type.value);
     }
     if (ownershipStatus.present) {
       map['ownership_status'] = Variable<String>(ownershipStatus.value);
@@ -3044,6 +3628,7 @@ class HousesCompanion extends UpdateCompanion<House> {
           ..write('streetNo: $streetNo, ')
           ..write('propertyAddress: $propertyAddress, ')
           ..write('ownerName: $ownerName, ')
+          ..write('type: $type, ')
           ..write('ownershipStatus: $ownershipStatus, ')
           ..write('verificationStatus: $verificationStatus, ')
           ..write('rejectionReason: $rejectionReason, ')
@@ -22464,6 +23049,7 @@ class AuditLogsCompanion extends UpdateCompanion<AuditLog> {
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
+  late final $PoolsTable pools = $PoolsTable(this);
   late final $SocietiesTable societies = $SocietiesTable(this);
   late final $UsersTable users = $UsersTable(this);
   late final $ResidentProfilesTable residentProfiles = $ResidentProfilesTable(
@@ -22512,6 +23098,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
   @override
   List<DatabaseSchemaEntity> get allSchemaEntities => [
+    pools,
     societies,
     users,
     residentProfiles,
@@ -22545,9 +23132,250 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   ];
 }
 
+typedef $$PoolsTableCreateCompanionBuilder =
+    PoolsCompanion Function({
+      required String id,
+      required String name,
+      Value<String> region,
+      Value<String> country,
+      required DateTime createdAt,
+      required DateTime updatedAt,
+      Value<bool> synced,
+      Value<int> rowid,
+    });
+typedef $$PoolsTableUpdateCompanionBuilder =
+    PoolsCompanion Function({
+      Value<String> id,
+      Value<String> name,
+      Value<String> region,
+      Value<String> country,
+      Value<DateTime> createdAt,
+      Value<DateTime> updatedAt,
+      Value<bool> synced,
+      Value<int> rowid,
+    });
+
+class $$PoolsTableFilterComposer extends Composer<_$AppDatabase, $PoolsTable> {
+  $$PoolsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get name => $composableBuilder(
+    column: $table.name,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get region => $composableBuilder(
+    column: $table.region,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get country => $composableBuilder(
+    column: $table.country,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get synced => $composableBuilder(
+    column: $table.synced,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$PoolsTableOrderingComposer
+    extends Composer<_$AppDatabase, $PoolsTable> {
+  $$PoolsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get name => $composableBuilder(
+    column: $table.name,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get region => $composableBuilder(
+    column: $table.region,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get country => $composableBuilder(
+    column: $table.country,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get synced => $composableBuilder(
+    column: $table.synced,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$PoolsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $PoolsTable> {
+  $$PoolsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get name =>
+      $composableBuilder(column: $table.name, builder: (column) => column);
+
+  GeneratedColumn<String> get region =>
+      $composableBuilder(column: $table.region, builder: (column) => column);
+
+  GeneratedColumn<String> get country =>
+      $composableBuilder(column: $table.country, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+
+  GeneratedColumn<bool> get synced =>
+      $composableBuilder(column: $table.synced, builder: (column) => column);
+}
+
+class $$PoolsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $PoolsTable,
+          Pool,
+          $$PoolsTableFilterComposer,
+          $$PoolsTableOrderingComposer,
+          $$PoolsTableAnnotationComposer,
+          $$PoolsTableCreateCompanionBuilder,
+          $$PoolsTableUpdateCompanionBuilder,
+          (Pool, BaseReferences<_$AppDatabase, $PoolsTable, Pool>),
+          Pool,
+          PrefetchHooks Function()
+        > {
+  $$PoolsTableTableManager(_$AppDatabase db, $PoolsTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$PoolsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$PoolsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$PoolsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> name = const Value.absent(),
+                Value<String> region = const Value.absent(),
+                Value<String> country = const Value.absent(),
+                Value<DateTime> createdAt = const Value.absent(),
+                Value<DateTime> updatedAt = const Value.absent(),
+                Value<bool> synced = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => PoolsCompanion(
+                id: id,
+                name: name,
+                region: region,
+                country: country,
+                createdAt: createdAt,
+                updatedAt: updatedAt,
+                synced: synced,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required String name,
+                Value<String> region = const Value.absent(),
+                Value<String> country = const Value.absent(),
+                required DateTime createdAt,
+                required DateTime updatedAt,
+                Value<bool> synced = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => PoolsCompanion.insert(
+                id: id,
+                name: name,
+                region: region,
+                country: country,
+                createdAt: createdAt,
+                updatedAt: updatedAt,
+                synced: synced,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$PoolsTable, Pool>(table),
+                  BaseReferences<_$AppDatabase, $PoolsTable, Pool>(
+                    db,
+                    table,
+                    e,
+                  ),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$PoolsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $PoolsTable,
+      Pool,
+      $$PoolsTableFilterComposer,
+      $$PoolsTableOrderingComposer,
+      $$PoolsTableAnnotationComposer,
+      $$PoolsTableCreateCompanionBuilder,
+      $$PoolsTableUpdateCompanionBuilder,
+      (Pool, BaseReferences<_$AppDatabase, $PoolsTable, Pool>),
+      Pool,
+      PrefetchHooks Function()
+    >;
 typedef $$SocietiesTableCreateCompanionBuilder =
     SocietiesCompanion Function({
       required String id,
+      Value<String?> poolId,
       required String name,
       required String city,
       Value<String> country,
@@ -22561,6 +23389,7 @@ typedef $$SocietiesTableCreateCompanionBuilder =
 typedef $$SocietiesTableUpdateCompanionBuilder =
     SocietiesCompanion Function({
       Value<String> id,
+      Value<String?> poolId,
       Value<String> name,
       Value<String> city,
       Value<String> country,
@@ -22583,6 +23412,11 @@ class $$SocietiesTableFilterComposer
   });
   ColumnFilters<String> get id => $composableBuilder(
     column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get poolId => $composableBuilder(
+    column: $table.poolId,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -22641,6 +23475,11 @@ class $$SocietiesTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get poolId => $composableBuilder(
+    column: $table.poolId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get name => $composableBuilder(
     column: $table.name,
     builder: (column) => ColumnOrderings(column),
@@ -22693,6 +23532,9 @@ class $$SocietiesTableAnnotationComposer
   });
   GeneratedColumn<String> get id =>
       $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get poolId =>
+      $composableBuilder(column: $table.poolId, builder: (column) => column);
 
   GeneratedColumn<String> get name =>
       $composableBuilder(column: $table.name, builder: (column) => column);
@@ -22750,6 +23592,7 @@ class $$SocietiesTableTableManager
           updateCompanionCallback:
               ({
                 Value<String> id = const Value.absent(),
+                Value<String?> poolId = const Value.absent(),
                 Value<String> name = const Value.absent(),
                 Value<String> city = const Value.absent(),
                 Value<String> country = const Value.absent(),
@@ -22761,6 +23604,7 @@ class $$SocietiesTableTableManager
                 Value<int> rowid = const Value.absent(),
               }) => SocietiesCompanion(
                 id: id,
+                poolId: poolId,
                 name: name,
                 city: city,
                 country: country,
@@ -22774,6 +23618,7 @@ class $$SocietiesTableTableManager
           createCompanionCallback:
               ({
                 required String id,
+                Value<String?> poolId = const Value.absent(),
                 required String name,
                 required String city,
                 Value<String> country = const Value.absent(),
@@ -22785,6 +23630,7 @@ class $$SocietiesTableTableManager
                 Value<int> rowid = const Value.absent(),
               }) => SocietiesCompanion.insert(
                 id: id,
+                poolId: poolId,
                 name: name,
                 city: city,
                 country: country,
@@ -22835,6 +23681,7 @@ typedef $$UsersTableCreateCompanionBuilder =
       Value<String> phone,
       Value<String> role,
       Value<String?> societyId,
+      Value<String?> poolId,
       Value<String> status,
       Value<bool> emailVerified,
       Value<String> organizationName,
@@ -22859,6 +23706,7 @@ typedef $$UsersTableUpdateCompanionBuilder =
       Value<String> phone,
       Value<String> role,
       Value<String?> societyId,
+      Value<String?> poolId,
       Value<String> status,
       Value<bool> emailVerified,
       Value<String> organizationName,
@@ -22915,6 +23763,11 @@ class $$UsersTableFilterComposer extends Composer<_$AppDatabase, $UsersTable> {
 
   ColumnFilters<String> get societyId => $composableBuilder(
     column: $table.societyId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get poolId => $composableBuilder(
+    column: $table.poolId,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -23028,6 +23881,11 @@ class $$UsersTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get poolId => $composableBuilder(
+    column: $table.poolId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get status => $composableBuilder(
     column: $table.status,
     builder: (column) => ColumnOrderings(column),
@@ -23126,6 +23984,9 @@ class $$UsersTableAnnotationComposer
   GeneratedColumn<String> get societyId =>
       $composableBuilder(column: $table.societyId, builder: (column) => column);
 
+  GeneratedColumn<String> get poolId =>
+      $composableBuilder(column: $table.poolId, builder: (column) => column);
+
   GeneratedColumn<String> get status =>
       $composableBuilder(column: $table.status, builder: (column) => column);
 
@@ -23213,6 +24074,7 @@ class $$UsersTableTableManager
                 Value<String> phone = const Value.absent(),
                 Value<String> role = const Value.absent(),
                 Value<String?> societyId = const Value.absent(),
+                Value<String?> poolId = const Value.absent(),
                 Value<String> status = const Value.absent(),
                 Value<bool> emailVerified = const Value.absent(),
                 Value<String> organizationName = const Value.absent(),
@@ -23235,6 +24097,7 @@ class $$UsersTableTableManager
                 phone: phone,
                 role: role,
                 societyId: societyId,
+                poolId: poolId,
                 status: status,
                 emailVerified: emailVerified,
                 organizationName: organizationName,
@@ -23259,6 +24122,7 @@ class $$UsersTableTableManager
                 Value<String> phone = const Value.absent(),
                 Value<String> role = const Value.absent(),
                 Value<String?> societyId = const Value.absent(),
+                Value<String?> poolId = const Value.absent(),
                 Value<String> status = const Value.absent(),
                 Value<bool> emailVerified = const Value.absent(),
                 Value<String> organizationName = const Value.absent(),
@@ -23281,6 +24145,7 @@ class $$UsersTableTableManager
                 phone: phone,
                 role: role,
                 societyId: societyId,
+                poolId: poolId,
                 status: status,
                 emailVerified: emailVerified,
                 organizationName: organizationName,
@@ -23612,6 +24477,7 @@ typedef $$HousesTableCreateCompanionBuilder =
       Value<String> streetNo,
       Value<String> propertyAddress,
       required String ownerName,
+      Value<String> type,
       Value<String> ownershipStatus,
       Value<String> verificationStatus,
       Value<String?> rejectionReason,
@@ -23631,6 +24497,7 @@ typedef $$HousesTableUpdateCompanionBuilder =
       Value<String> streetNo,
       Value<String> propertyAddress,
       Value<String> ownerName,
+      Value<String> type,
       Value<String> ownershipStatus,
       Value<String> verificationStatus,
       Value<String?> rejectionReason,
@@ -23683,6 +24550,11 @@ class $$HousesTableFilterComposer
 
   ColumnFilters<String> get ownerName => $composableBuilder(
     column: $table.ownerName,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get type => $composableBuilder(
+    column: $table.type,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -23771,6 +24643,11 @@ class $$HousesTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get type => $composableBuilder(
+    column: $table.type,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get ownershipStatus => $composableBuilder(
     column: $table.ownershipStatus,
     builder: (column) => ColumnOrderings(column),
@@ -23844,6 +24721,9 @@ class $$HousesTableAnnotationComposer
   GeneratedColumn<String> get ownerName =>
       $composableBuilder(column: $table.ownerName, builder: (column) => column);
 
+  GeneratedColumn<String> get type =>
+      $composableBuilder(column: $table.type, builder: (column) => column);
+
   GeneratedColumn<String> get ownershipStatus => $composableBuilder(
     column: $table.ownershipStatus,
     builder: (column) => column,
@@ -23912,6 +24792,7 @@ class $$HousesTableTableManager
                 Value<String> streetNo = const Value.absent(),
                 Value<String> propertyAddress = const Value.absent(),
                 Value<String> ownerName = const Value.absent(),
+                Value<String> type = const Value.absent(),
                 Value<String> ownershipStatus = const Value.absent(),
                 Value<String> verificationStatus = const Value.absent(),
                 Value<String?> rejectionReason = const Value.absent(),
@@ -23929,6 +24810,7 @@ class $$HousesTableTableManager
                 streetNo: streetNo,
                 propertyAddress: propertyAddress,
                 ownerName: ownerName,
+                type: type,
                 ownershipStatus: ownershipStatus,
                 verificationStatus: verificationStatus,
                 rejectionReason: rejectionReason,
@@ -23948,6 +24830,7 @@ class $$HousesTableTableManager
                 Value<String> streetNo = const Value.absent(),
                 Value<String> propertyAddress = const Value.absent(),
                 required String ownerName,
+                Value<String> type = const Value.absent(),
                 Value<String> ownershipStatus = const Value.absent(),
                 Value<String> verificationStatus = const Value.absent(),
                 Value<String?> rejectionReason = const Value.absent(),
@@ -23965,6 +24848,7 @@ class $$HousesTableTableManager
                 streetNo: streetNo,
                 propertyAddress: propertyAddress,
                 ownerName: ownerName,
+                type: type,
                 ownershipStatus: ownershipStatus,
                 verificationStatus: verificationStatus,
                 rejectionReason: rejectionReason,
@@ -33496,6 +34380,8 @@ typedef $$AuditLogsTableProcessedTableManager =
 class $AppDatabaseManager {
   final _$AppDatabase _db;
   $AppDatabaseManager(this._db);
+  $$PoolsTableTableManager get pools =>
+      $$PoolsTableTableManager(_db, _db.pools);
   $$SocietiesTableTableManager get societies =>
       $$SocietiesTableTableManager(_db, _db.societies);
   $$UsersTableTableManager get users =>

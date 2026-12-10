@@ -116,8 +116,11 @@ class DemoSeedService {
     return seedAll(force: true);
   }
 
-  Future<DemoSeedSummary> seedAll({bool force = false}) async {
-    if (!AppConstants.enableTestingSeed) {
+  Future<DemoSeedSummary> seedAll({
+    bool force = false,
+    bool allowWhenDisabled = false,
+  }) async {
+    if (!AppConstants.enableTestingSeed && !allowWhenDisabled) {
       throw StateError('Testing seed is disabled in production configuration.');
     }
 
