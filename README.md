@@ -42,6 +42,25 @@ Auth + Postgres sync.
    flutter build web
    ```
 
+## Deployment (GitHub Actions -> Firebase Hosting)
+
+Pushing to `main` runs `.github/workflows/firebase-hosting-merge.yml`. The
+workflow builds the web app and deploys `build/web` to the live Firebase
+Hosting site when these repository secrets exist:
+
+- `SUPABASE_URL`
+- `SUPABASE_PUBLISHABLE_KEY`
+- `FIREBASE_SERVICE_ACCOUNT_CARBON_CREDIT_4958E`
+
+If the two Supabase secrets are missing, the workflow still builds but skips
+the deploy step. Add them under **GitHub -> Settings -> Secrets and variables
+-> Actions** before relying on automatic deploys, or run:
+
+```powershell
+flutter build web
+firebase deploy --only hosting --project carbon-credit-4958e
+```
+
 ## Verification
 
 ```powershell
