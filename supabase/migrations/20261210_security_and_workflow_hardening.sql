@@ -406,7 +406,7 @@ create policy "reports_select" on public.reports
     or (
       public.current_user_role() in ('society_admin', 'environmental_officer')
       and (
-        (scope = 'society' and scope_id = public.current_user_society_id()::text)
+        (scope = 'society' and scope_id = public.current_user_society_id())
         or exists (
           select 1 from public.users u
           where u.id = created_by and u.society_id = public.current_user_society_id()
@@ -422,7 +422,11 @@ create policy "audit_logs_select" on public.audit_logs
     public.current_user_role() = 'super_admin'
     or (
       public.current_user_role() = 'society_admin'
-      and society_id = public.current_user_society_id()
+      and exists (
+        select 1 from public.users u
+        where u.id = audit_logs.user_id
+          and u.society_id = public.current_user_society_id()
+      )
     )
   );
 

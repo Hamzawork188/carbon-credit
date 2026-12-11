@@ -7,7 +7,9 @@ Auth + Postgres sync.
 ## Features
 
 - Role-based dashboards: Super Admin, Society Admin, Environmental Officer,
-  Resident/Owner, Carbon Credit Buyer.
+  Resident/Owner, Carbon Credit Buyer, and Pool Admin.
+- Three-level hierarchy: Unit (house) -> Group / Estate (society) -> Pool,
+  with read-only pool oversight and Super Admin pool assignment.
 - Tree measurement and carbon calculation, house/area verification workflows,
   campaigns, emissions, projects, and a carbon-credit marketplace.
 - Offline demo data plus live Supabase sync (narrow pulls, background warm-up).
@@ -23,7 +25,11 @@ Auth + Postgres sync.
    publishable key. Never commit `.env`.
 3. Apply the database schema:
    - `supabase/schema.sql` for a fresh project, or
-   - the files under `supabase/ops/` in date order for an existing project.
+   - the files under `supabase/migrations/` and `supabase/ops/` in date order
+     for an existing project.
+   - At minimum, existing projects need `pool.sql` and
+     `20261210_security_and_workflow_hardening.sql` before username login,
+     pools, and the full Super Admin console work.
 4. For self sign-up, disable **Authentication → Sign In / Providers →
    Confirm email** in the Supabase dashboard (the app signs users in
    immediately after sign-up).
@@ -43,13 +49,15 @@ flutter analyze --no-pub
 flutter test --no-pub
 ```
 
-Latest results: analyzer clean, 41 tests passing.
+Latest results: analyzer clean, 50 tests passing.
 
 ## Documentation
 
 - `docs/STAFF_PROVISIONING_AND_LOGIN_PERFORMANCE.md` — staff provisioning,
   password visibility, login timing, sign-up repair, and the seed-society /
   cloud-UUID fix.
+- `docs/REMOTE_MIGRATIONS_AND_DASHBOARD_FIXES.md` — hosted migration order,
+  username login, Super Admin data refresh, and pool round-trip fixes.
 
 ## Security
 

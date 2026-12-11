@@ -28,6 +28,24 @@ class _SuperAdminDashboardScreenState
   void initState() {
     super.initState();
     _tabController = TabController(length: 3, vsync: this);
+    // Login warm-up is fire-and-forget. If this console is the first screen
+    // after login, run one foreground sync so the overview never renders an
+    // empty cache while the background warm-up is still racing it.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _syncPlatformData();
+    });
+  }
+
+  Future<void> _syncPlatformData() async {
+    try {
+      final session = await ref.read(sessionProvider.future);
+      if (session.role != UserRole.superAdmin) return;
+      await ref.read(syncServiceProvider).syncAll();
+    } catch (e) {
+      debugPrint('[super-admin] platform sync failed: $e');
+    }
+    if (!mounted) return;
+    ref.read(refreshCounterProvider.notifier).bump();
   }
 
   @override

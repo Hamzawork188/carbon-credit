@@ -219,11 +219,16 @@ class SupabaseSyncService {
       rows = await _fetchRows(
         table: 'societies',
         columns: 'id,pool_id,name,city,country,invite_code,status,created_at,updated_at',
+        throwOnError: true,
       );
     } catch (_) {
+      // The pool migration may not be applied on an older remote project yet.
+      // _fetchRows normally swallows errors and returns []; without a rethrow
+      // this fallback never ran and every society disappeared for Super Admin.
       rows = await _fetchRows(
         table: 'societies',
         columns: 'id,name,city,country,invite_code,status,created_at,updated_at',
+        throwOnError: true,
       );
     }
     if (rows.isNotEmpty) {
@@ -848,6 +853,7 @@ class SupabaseSyncService {
     String? filterValue,
     String? inColumn,
     List<String>? inValues,
+    bool throwOnError = false,
   }) async {
     final supabase = client;
     if (supabase == null) return const [];
@@ -863,6 +869,7 @@ class SupabaseSyncService {
       return rows.cast<Map<String, dynamic>>();
     } catch (e) {
       debugPrint('Pull $table failed: $e');
+      if (throwOnError) rethrow;
       return const [];
     }
   }
