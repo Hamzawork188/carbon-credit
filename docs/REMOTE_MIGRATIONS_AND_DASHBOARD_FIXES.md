@@ -121,3 +121,19 @@ supabase/ops/2026-12-08_signup_profile_trigger.sql
 
 A fresh project can use `supabase/schema.sql`, but the hosted project was
 migrated incrementally and must not be re-initialized.
+
+## CI deploy workflow fix
+
+The GitHub Actions deploy on `main` failed before any job started with:
+
+```text
+Invalid workflow file: .github/workflows/firebase-hosting-merge.yml#L1
+(Line: 30, Col: 13): Unrecognized named-value: 'secrets'
+```
+
+GitHub does not allow the `secrets` context inside a step-level `if:`. The
+workflow now copies the two Supabase values into job-level `env` and the deploy
+step checks `env.SUPABASE_URL` / `env.SUPABASE_PUBLISHABLE_KEY` instead. The
+build step still receives the same values, so no secret is exposed in logs and
+the workflow remains valid YAML for GitHub Actions.
+
