@@ -614,6 +614,7 @@ class _CarbonProjectsTab extends ConsumerWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Icon(
                               p.isOfficiallyVerified
@@ -633,15 +634,22 @@ class _CarbonProjectsTab extends ConsumerWidget {
                                     ?.copyWith(fontWeight: FontWeight.bold),
                               ),
                             ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          children: [
                             if (p.isDemoData)
-                              const Padding(
-                                padding: EdgeInsets.only(right: 6),
-                                child: Chip(
-                                  visualDensity: VisualDensity.compact,
-                                  label: Text('DEMO DATA'),
-                                ),
+                              const Chip(
+                                visualDensity: VisualDensity.compact,
+                                label: Text('DEMO DATA'),
                               ),
-                            Chip(label: Text(status.label)),
+                            Chip(
+                              visualDensity: VisualDensity.compact,
+                              label: Text(status.label),
+                            ),
                           ],
                         ),
                         const SizedBox(height: 6),

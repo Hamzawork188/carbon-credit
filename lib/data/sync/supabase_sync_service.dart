@@ -81,22 +81,43 @@ class SupabaseSyncService {
     if (supabase == null || supabase.auth.currentUser == null) return;
 
     try {
-      final userRow = await supabase
-          .from('users')
-          .select('id,name,username,email,phone,role,society_id,pool_id,status,'
-              'email_verified,organization_name,buyer_type,country,address,'
-              'contact_person,buyer_verified,created_at,updated_at')
-          .eq('id', authUserId)
-          .maybeSingle();
+      Map<String, dynamic>? userRow;
+      try {
+        userRow = await supabase
+            .from('users')
+            .select('id,name,username,email,phone,role,society_id,pool_id,status,'
+                'email_verified,organization_name,buyer_type,country,address,'
+                'contact_person,buyer_verified,created_at,updated_at')
+            .eq('id', authUserId)
+            .maybeSingle();
+      } catch (_) {
+        // Fallback when pool.sql migration has not been applied yet on remote.
+        userRow = await supabase
+            .from('users')
+            .select('id,name,username,email,phone,role,society_id,status,'
+                'email_verified,organization_name,buyer_type,country,address,'
+                'contact_person,buyer_verified,created_at,updated_at')
+            .eq('id', authUserId)
+            .maybeSingle();
+      }
       if (userRow == null) return;
 
       final societyId = userRow['society_id'] as String?;
       if (societyId != null) {
-        final socRow = await supabase
-            .from('societies')
-            .select('id,pool_id,name,city,country,invite_code,status,created_at,updated_at')
-            .eq('id', societyId)
-            .maybeSingle();
+        Map<String, dynamic>? socRow;
+        try {
+          socRow = await supabase
+              .from('societies')
+              .select('id,pool_id,name,city,country,invite_code,status,created_at,updated_at')
+              .eq('id', societyId)
+              .maybeSingle();
+        } catch (_) {
+          socRow = await supabase
+              .from('societies')
+              .select('id,name,city,country,invite_code,status,created_at,updated_at')
+              .eq('id', societyId)
+              .maybeSingle();
+        }
         if (socRow != null) {
           await db.into(db.societies).insertOnConflictUpdate(_societyCompanion(socRow));
         }
@@ -104,24 +125,26 @@ class SupabaseSyncService {
 
       final poolId = userRow['pool_id'] as String?;
       if (poolId != null) {
-        final poolRow = await supabase
-            .from('pools')
-            .select('id,name,region,country,created_at,updated_at')
-            .eq('id', poolId)
-            .maybeSingle();
-        if (poolRow != null) {
-          await db.into(db.pools).insertOnConflictUpdate(
-                PoolsCompanion.insert(
-                  id: poolRow['id'] as String,
-                  name: (poolRow['name'] as String?) ?? '',
-                  region: Value((poolRow['region'] as String?) ?? ''),
-                  country: Value((poolRow['country'] as String?) ?? 'Pakistan'),
-                  createdAt: _date(poolRow['created_at']),
-                  updatedAt: _date(poolRow['updated_at']),
-                  synced: const Value(true),
-                ),
-              );
-        }
+        try {
+          final poolRow = await supabase
+              .from('pools')
+              .select('id,name,region,country,created_at,updated_at')
+              .eq('id', poolId)
+              .maybeSingle();
+          if (poolRow != null) {
+            await db.into(db.pools).insertOnConflictUpdate(
+                  PoolsCompanion.insert(
+                    id: poolRow['id'] as String,
+                    name: (poolRow['name'] as String?) ?? '',
+                    region: Value((poolRow['region'] as String?) ?? ''),
+                    country: Value((poolRow['country'] as String?) ?? 'Pakistan'),
+                    createdAt: _date(poolRow['created_at']),
+                    updatedAt: _date(poolRow['updated_at']),
+                    synced: const Value(true),
+                  ),
+                );
+          }
+        } catch (_) {}
       }
 
       await db.into(db.users).insertOnConflictUpdate(
@@ -191,10 +214,18 @@ class SupabaseSyncService {
 
   Future<List<Society>> pullSocieties() async {
     if (client == null) return [];
-    final rows = await _fetchRows(
-      table: 'societies',
-      columns: 'id,pool_id,name,city,country,invite_code,status,created_at,updated_at',
-    );
+    List<Map<String, dynamic>> rows;
+    try {
+      rows = await _fetchRows(
+        table: 'societies',
+        columns: 'id,pool_id,name,city,country,invite_code,status,created_at,updated_at',
+      );
+    } catch (_) {
+      rows = await _fetchRows(
+        table: 'societies',
+        columns: 'id,name,city,country,invite_code,status,created_at,updated_at',
+      );
+    }
     if (rows.isNotEmpty) {
       final companions = rows.map(_societyCompanion).toList();
       await db.batch((b) => b.insertAll(db.societies, companions, mode: InsertMode.insertOrReplace));

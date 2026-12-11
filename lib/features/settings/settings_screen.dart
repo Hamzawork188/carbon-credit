@@ -86,15 +86,38 @@ class SettingsScreen extends ConsumerWidget {
         children: [
           if (user != null)
             Card(
-              child: ListTile(
-                leading: const CircleAvatar(child: Icon(Icons.person)),
-                title: Text(user.name),
-                subtitle: Text(
-                  '${user.username.isNotEmpty ? "@${user.username} • " : ""}${user.emailOrPhone} • Role: ${session!.role.label}',
-                ),
-                trailing: Chip(
-                  label: Text(session.role.label),
-                  visualDensity: VisualDensity.compact,
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const CircleAvatar(child: Icon(Icons.person)),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            user.name,
+                            style: Theme.of(context)
+                                .textTheme
+                                .titleMedium
+                                ?.copyWith(fontWeight: FontWeight.w600),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '${user.username.isNotEmpty ? "@${user.username} • " : ""}${user.emailOrPhone}',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                          const SizedBox(height: 6),
+                          Chip(
+                            label: Text(session!.role.label),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -111,53 +134,107 @@ class SettingsScreen extends ConsumerWidget {
           Card(
             child: Column(
               children: [
-                ListTile(
-                  leading: const Icon(Icons.language),
-                  title: Text(l10n.t('language')),
-                  subtitle: Text(
-                    locale.languageCode == 'ur'
-                        ? l10n.t('urdu')
-                        : l10n.t('english'),
-                  ),
-                  trailing: SegmentedButton<String>(
-                    segments: const [
-                      ButtonSegment(value: 'en', label: Text('EN')),
-                      ButtonSegment(value: 'ur', label: Text('اردو')),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(Icons.language),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  l10n.t('language'),
+                                  style:
+                                      Theme.of(context).textTheme.titleMedium,
+                                ),
+                                Text(
+                                  locale.languageCode == 'ur'
+                                      ? l10n.t('urdu')
+                                      : l10n.t('english'),
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      SizedBox(
+                        width: double.infinity,
+                        child: SegmentedButton<String>(
+                          segments: const [
+                            ButtonSegment(value: 'en', label: Text('EN')),
+                            ButtonSegment(value: 'ur', label: Text('اردو')),
+                          ],
+                          selected: {locale.languageCode},
+                          onSelectionChanged: (selected) {
+                            ref
+                                .read(localeProvider.notifier)
+                                .setLocale(Locale(selected.first));
+                          },
+                        ),
+                      ),
                     ],
-                    selected: {locale.languageCode},
-                    onSelectionChanged: (selected) {
-                      ref
-                          .read(localeProvider.notifier)
-                          .setLocale(Locale(selected.first));
-                    },
                   ),
                 ),
                 const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.brightness_6_outlined),
-                  title: const Text('Appearance Mode'),
-                  subtitle: Text(
-                    themeMode == ThemeMode.dark
-                        ? 'Dark Mode'
-                        : (themeMode == ThemeMode.light
-                            ? 'Light Mode'
-                            : 'System Default'),
-                  ),
-                  trailing: SegmentedButton<ThemeMode>(
-                    segments: const [
-                      ButtonSegment(
-                          value: ThemeMode.system, label: Text('Auto')),
-                      ButtonSegment(
-                          value: ThemeMode.light, label: Text('Light')),
-                      ButtonSegment(
-                          value: ThemeMode.dark, label: Text('Dark')),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(Icons.brightness_6_outlined),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Appearance Mode',
+                                  style:
+                                      Theme.of(context).textTheme.titleMedium,
+                                ),
+                                Text(
+                                  themeMode == ThemeMode.dark
+                                      ? 'Dark Mode'
+                                      : (themeMode == ThemeMode.light
+                                          ? 'Light Mode'
+                                          : 'System Default'),
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      SizedBox(
+                        width: double.infinity,
+                        child: SegmentedButton<ThemeMode>(
+                          segments: const [
+                            ButtonSegment(
+                                value: ThemeMode.system, label: Text('Auto')),
+                            ButtonSegment(
+                                value: ThemeMode.light, label: Text('Light')),
+                            ButtonSegment(
+                                value: ThemeMode.dark, label: Text('Dark')),
+                          ],
+                          selected: {themeMode},
+                          onSelectionChanged: (selected) {
+                            ref
+                                .read(themeModeProvider.notifier)
+                                .setThemeMode(selected.first);
+                          },
+                        ),
+                      ),
                     ],
-                    selected: {themeMode},
-                    onSelectionChanged: (selected) {
-                      ref
-                          .read(themeModeProvider.notifier)
-                          .setThemeMode(selected.first);
-                    },
                   ),
                 ),
                 const Divider(height: 1),

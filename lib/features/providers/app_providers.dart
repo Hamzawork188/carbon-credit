@@ -220,6 +220,7 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
         fallbackName: name,
         contact: loginEmail,
         fallbackRole: role,
+        isSignUp: isSignUp,
         phone: phone,
         buyerType: buyerType,
         organizationName: organizationName,
@@ -292,6 +293,7 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
     required String fallbackName,
     required String contact,
     required UserRole fallbackRole,
+    bool isSignUp = false,
     String phone = '',
     BuyerType buyerType = BuyerType.individual,
     String organizationName = '',
@@ -309,19 +311,25 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
     debugPrint('[login] profile fetched @ ${stopwatch.elapsedMilliseconds}ms');
 
     var user = await repo.getUserById(authUserId);
-    user ??= await repo.upsertUser(
-      id: authUserId,
-      name: fallbackName,
-      emailOrPhone: contact,
-      phone: phone,
-      role: fallbackRole,
-      emailVerified: true,
-      buyerType: buyerType,
-      organizationName: organizationName,
-      country: country,
-      address: address,
-      contactPerson: contactPerson,
-    );
+    if (user == null) {
+      if (!isSignUp) {
+        await ref.read(supabaseClientProvider)?.auth.signOut();
+        return 'Could not load your profile from the server. Please try again.';
+      }
+      user = await repo.upsertUser(
+        id: authUserId,
+        name: fallbackName,
+        emailOrPhone: contact,
+        phone: phone,
+        role: fallbackRole,
+        emailVerified: true,
+        buyerType: buyerType,
+        organizationName: organizationName,
+        country: country,
+        address: address,
+        contactPerson: contactPerson,
+      );
+    }
 
     if (user.status == 'suspended') {
       await ref.read(supabaseClientProvider)?.auth.signOut();

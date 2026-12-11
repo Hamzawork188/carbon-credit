@@ -481,48 +481,62 @@ class SocietyDashboardScreen extends ConsumerWidget {
                             ),
                             const SizedBox(height: 6),
                             ...waiting.map(
-                              (h) => ListTile(
-                                contentPadding: EdgeInsets.zero,
-                                title: Text(
-                                  '${UnitType.fromDb(h.type).label} ${h.houseNo} ${h.block} • ${h.ownerName}',
-                                ),
-                                subtitle: Text(
-                                  '${HouseVerificationStatus.fromDb(h.verificationStatus).label}'
-                                  '${h.testingIdentitySkipped ? ' • Testing / Identity Not Verified' : ''}',
-                                ),
-                                trailing: Wrap(
-                                  spacing: 6,
+                              (h) => Padding(
+                                padding: const EdgeInsets.only(bottom: 10),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    FilledButton(
-                                      onPressed: () async {
-                                        await ref
-                                            .read(repositoryProvider)
-                                            .reviewHouseVerification(
-                                              houseId: h.id,
-                                              status: HouseVerificationStatus
-                                                  .approved,
-                                              reviewerId: session!.user!.id,
-                                            );
-                                        try {
-                                          await ref
-                                              .read(syncServiceProvider)
-                                              .syncAll(societyId: h.societyId);
-                                        } catch (_) {}
-                                        ref
-                                            .read(
-                                                refreshCounterProvider.notifier)
-                                            .bump();
-                                      },
-                                      child: const Text('Approve'),
+                                    Text(
+                                      '${UnitType.fromDb(h.type).label} ${h.houseNo} ${h.block} • ${h.ownerName}',
+                                      style: const TextStyle(
+                                          fontWeight: FontWeight.w600),
                                     ),
-                                    OutlinedButton(
-                                      onPressed: () => _reviewHouseDialog(
-                                        context,
-                                        ref,
-                                        h,
-                                        session!.user!.id,
-                                      ),
-                                      child: const Text('Review'),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      '${HouseVerificationStatus.fromDb(h.verificationStatus).label}'
+                                      '${h.testingIdentitySkipped ? ' • Testing / Identity Not Verified' : ''}',
+                                      style:
+                                          Theme.of(context).textTheme.bodySmall,
+                                    ),
+                                    const SizedBox(height: 6),
+                                    Wrap(
+                                      spacing: 8,
+                                      runSpacing: 6,
+                                      children: [
+                                        FilledButton(
+                                          onPressed: () async {
+                                            await ref
+                                                .read(repositoryProvider)
+                                                .reviewHouseVerification(
+                                                  houseId: h.id,
+                                                  status:
+                                                      HouseVerificationStatus
+                                                          .approved,
+                                                  reviewerId: session!.user!.id,
+                                                );
+                                            try {
+                                              await ref
+                                                  .read(syncServiceProvider)
+                                                  .syncAll(
+                                                      societyId: h.societyId);
+                                            } catch (_) {}
+                                            ref
+                                                .read(refreshCounterProvider
+                                                    .notifier)
+                                                .bump();
+                                          },
+                                          child: const Text('Approve'),
+                                        ),
+                                        OutlinedButton(
+                                          onPressed: () => _reviewHouseDialog(
+                                            context,
+                                            ref,
+                                            h,
+                                            session!.user!.id,
+                                          ),
+                                          child: const Text('Review'),
+                                        ),
+                                      ],
                                     ),
                                   ],
                                 ),
