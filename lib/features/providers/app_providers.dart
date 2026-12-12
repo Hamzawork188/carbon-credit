@@ -1,5 +1,6 @@
-﻿import 'dart:async';
+import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart' hide Notification;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -16,14 +17,15 @@ import '../../data/sync/supabase_sync_service.dart';
 import '../../domain/models/carbon_calculation.dart';
 import '../../domain/models/domain_enums.dart';
 import '../../domain/models/tree_summary.dart';
+import '../auth/auth_flow.dart';
 import '../reports/report_service.dart';
 
 /// True when [value] is a canonical UUID (the cloud id format). Seed/demo rows
 /// use strings such as `seed-soc-islamabad`, which Postgres `uuid` rejects.
 bool isUuidValue(String value) => RegExp(
-      r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-'
-      r'[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
-    ).hasMatch(value.trim());
+  r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-'
+  r'[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+).hasMatch(value.trim());
 
 // --- Core Data Providers ---
 
@@ -65,6 +67,7 @@ class ThemeModeNotifier extends Notifier<ThemeMode> {
     _loadSaved();
     return ThemeMode.system;
   }
+
   Future<void> _loadSaved() async {
     final prefs = await SharedPreferences.getInstance();
     final saved = prefs.getString(_prefKey);
@@ -76,13 +79,17 @@ class ThemeModeNotifier extends Notifier<ThemeMode> {
       state = ThemeMode.system;
     }
   }
+
   Future<void> setThemeMode(ThemeMode mode) async {
     state = mode;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_prefKey, mode.name);
   }
 }
-final themeModeProvider = NotifierProvider<ThemeModeNotifier, ThemeMode>(ThemeModeNotifier.new);
+
+final themeModeProvider = NotifierProvider<ThemeModeNotifier, ThemeMode>(
+  ThemeModeNotifier.new,
+);
 
 class LocaleNotifier extends Notifier<Locale> {
   static const _prefKey = 'app_locale_code';
@@ -91,37 +98,92 @@ class LocaleNotifier extends Notifier<Locale> {
     _loadSavedLocale();
     return const Locale('en');
   }
+
   Future<void> _loadSavedLocale() async {
     final prefs = await SharedPreferences.getInstance();
     final code = prefs.getString(_prefKey);
     if (code == 'ur' || code == 'en') state = Locale(code!);
   }
+
   Future<void> setLocale(Locale locale) async {
     state = locale;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_prefKey, locale.languageCode);
   }
 }
-final localeProvider = NotifierProvider<LocaleNotifier, Locale>(LocaleNotifier.new);
+
+final localeProvider = NotifierProvider<LocaleNotifier, Locale>(
+  LocaleNotifier.new,
+);
 
 class RefreshNotifier extends Notifier<int> {
   @override
   int build() => 0;
   void bump() => state = state + 1;
 }
-final refreshCounterProvider = NotifierProvider<RefreshNotifier, int>(RefreshNotifier.new);
+
+final refreshCounterProvider = NotifierProvider<RefreshNotifier, int>(
+  RefreshNotifier.new,
+);
 
 // --- Auth & Session Management ---
 
 class SessionState {
-  const SessionState({this.user, this.society, this.pool});
+  const SessionState({
+    this.user,
+    this.society,
+    this.pool,
+    this.pendingEmailVerificationEmail,
+    this.pendingEmailVerificationPurpose,
+    this.passwordRecoveryRequired = false,
+    this.passwordRecoveryEmail,
+  });
+
   final User? user;
   final Society? society;
   final Pool? pool;
-  bool get isAuthenticated => user != null;
+
+  /// When non-null the user must verify this email with a 6-digit OTP before
+  /// any app screen or data is reachable.
+  final String? pendingEmailVerificationEmail;
+  final EmailOtpPurpose? pendingEmailVerificationPurpose;
+
+  /// True after a recovery OTP was accepted and before a new password is set.
+  final bool passwordRecoveryRequired;
+  final String? passwordRecoveryEmail;
+
+  bool get needsEmailVerification =>
+      pendingEmailVerificationEmail != null && !passwordRecoveryRequired;
+  bool get isAuthenticated =>
+      user != null && !needsEmailVerification && !passwordRecoveryRequired;
+
+  /// OAuth sign-ups (e.g. Google) arrive without a chosen role; the user must
+  /// pick one on the registration screen before using the app.
+  bool get needsRegistrationCompletion =>
+      isAuthenticated && user != null && !user!.registrationCompleted;
   bool get hasSociety => society != null;
   bool get hasPool => pool != null;
-  UserRole get role => user != null ? UserRole.fromDb(user!.role) : UserRole.resident;
+  UserRole get role =>
+      user != null ? UserRole.fromDb(user!.role) : UserRole.resident;
+}
+
+/// Result of a sign-in/sign-up attempt.
+///
+/// Errors are returned instead of thrown so the UI can show the real cause.
+/// [emailToVerify] means the next step is the email OTP screen.
+class AuthOutcome {
+  const AuthOutcome._({this.error, this.emailToVerify, this.notice});
+
+  const AuthOutcome.success() : this._();
+  const AuthOutcome.failure(String message) : this._(error: message);
+  const AuthOutcome.emailVerificationRequired(String email, {String? notice})
+    : this._(emailToVerify: email, notice: notice);
+
+  final String? error;
+  final String? emailToVerify;
+  final String? notice;
+
+  bool get needsEmailVerification => emailToVerify != null;
 }
 
 class SessionNotifier extends AsyncNotifier<SessionState> {
@@ -137,19 +199,67 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
     final prefs = await SharedPreferences.getInstance();
     debugPrint('[session] prefs loaded @ ${stopwatch.elapsedMilliseconds}ms');
 
-    final authUser = supabase?.auth.currentUser;
-    final savedUserId = authUser?.id ?? prefs.getString(_activeUserKey);
-
-    // Local lookup first: an existing session must restore without waiting for
-    // the network. The cloud profile is refreshed in the background afterwards.
-    User? user;
-    if (savedUserId != null) {
-      user = await repo.getUserById(savedUserId);
+    // A recovery session must never reach the dashboard before the password
+    // is changed. This flag is persisted so app restarts keep the gate.
+    if (prefs.getBool(passwordRecoveryPendingKey) ?? false) {
+      return SessionState(
+        passwordRecoveryRequired: true,
+        passwordRecoveryEmail: prefs.getString(passwordRecoveryEmailKey),
+      );
     }
-    user ??= await repo.getFirstLocalUser();
+
+    // A signup/step-up code was sent: resume on the OTP screen even if the
+    // browser or app was closed before the code was entered.
+    final pendingEmail = prefs.getString(pendingEmailKey);
+    if (pendingEmail != null && pendingEmail.trim().isNotEmpty) {
+      final rawPurpose = prefs.getString(pendingEmailPurposeKey);
+      return SessionState(
+        pendingEmailVerificationEmail: pendingEmail.trim(),
+        pendingEmailVerificationPurpose:
+            rawPurpose == EmailOtpPurpose.signup.name
+            ? EmailOtpPurpose.signup
+            : EmailOtpPurpose.emailStepUp,
+      );
+    }
+
+    User? user;
+    final authUser = supabase?.auth.currentUser;
+
+    if (supabase != null) {
+      // Cloud mode: never restore an arbitrary local account. A Supabase Auth
+      // session is required, and the cloud profile is the source of truth for
+      // verification, role, status and society membership.
+      if (authUser == null) return const SessionState();
+
+      try {
+        await syncService
+            .pullUserProfileAndSociety(authUser.id)
+            .timeout(const Duration(seconds: 10));
+      } catch (e) {
+        debugPrint('[session] cloud profile refresh failed: $e');
+      }
+      user = await repo.getUserById(authUser.id);
+      if (user == null) return const SessionState();
+
+      if (authUser.emailConfirmedAt == null || !user.emailVerified) {
+        return SessionState(
+          pendingEmailVerificationEmail: authUser.email ?? user.emailOrPhone,
+          pendingEmailVerificationPurpose: EmailOtpPurpose.emailStepUp,
+        );
+      }
+    } else {
+      // Offline/testing mode only. The app never invents a session from the
+      // first local row; it requires the last explicitly selected account.
+      final savedUserId = prefs.getString(_activeUserKey);
+      if (savedUserId != null) {
+        user = await repo.getUserById(savedUserId);
+      }
+    }
+
     debugPrint('[session] local profile @ ${stopwatch.elapsedMilliseconds}ms');
 
-    if (user != null && UserAccountStatus.fromDb(user.status) == UserAccountStatus.suspended) {
+    if (user != null &&
+        UserAccountStatus.fromDb(user.status) == UserAccountStatus.suspended) {
       user = null;
     }
 
@@ -165,13 +275,10 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
     }
     debugPrint('[session] restored in ${stopwatch.elapsedMilliseconds}ms');
 
-    if (authUser != null) {
-      unawaited(syncService.pullUserProfileAndSociety(authUser.id));
-    }
     return SessionState(user: user, society: society, pool: pool);
   }
 
-  Future<String?> signInWithSupabaseEmail({
+  Future<AuthOutcome> signInWithSupabaseEmail({
     required String email,
     required String password,
     required bool isSignUp,
@@ -180,18 +287,27 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
     String phone = '',
     BuyerType buyerType = BuyerType.individual,
     String organizationName = '',
+    String businessType = '',
     String country = 'Pakistan',
     String address = '',
     String contactPerson = '',
   }) async {
-    if (isSignUp && !role.canPublicSelfRegister) return '${role.label} accounts can only be created by a Super Admin.';
+    if (isSignUp && !role.canPublicSelfRegister) {
+      return AuthOutcome.failure(
+        '${role.label} accounts can only be created by a Super Admin.',
+      );
+    }
     final supabase = ref.read(supabaseClientProvider);
-    if (supabase == null) return 'Supabase not initialized.';
+    if (supabase == null) {
+      return const AuthOutcome.failure('Supabase not initialized.');
+    }
 
     final stopwatch = Stopwatch()..start();
     final contact = email.trim();
     if (isSignUp && !contact.contains('@')) {
-      return 'Enter a valid email address to create an account.';
+      return const AuthOutcome.failure(
+        'Enter a valid email address to create an account.',
+      );
     }
     // Staff sign in with a username; Supabase Auth needs the mapped email.
     // Sign-up must use the typed address, never a resolved demo account.
@@ -199,96 +315,306 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
         ? contact
         : (isSignUp ? contact : await resolveLoginEmail(contact));
     if (!isSignUp && !contact.contains('@') && resolvedEmail == null) {
-      return 'Username not found. Enter your full email address or ensure your account username is registered in the cloud.';
+      return const AuthOutcome.failure(
+        'Username not found. Enter your full email address or ensure your '
+        'account username is registered in the cloud.',
+      );
     }
-    final loginEmail = resolvedEmail ?? contact;
-    debugPrint('[login] resolved identifier @ ${stopwatch.elapsedMilliseconds}ms');
+    final loginEmail = (resolvedEmail ?? contact).trim().toLowerCase();
+    debugPrint(
+      '[login] resolved identifier @ ${stopwatch.elapsedMilliseconds}ms',
+    );
     try {
-      final response = isSignUp
-          ? await supabase.auth.signUp(
+      if (isSignUp) {
+        final response = await supabase.auth
+            .signUp(
               email: loginEmail,
               password: password,
-              data: {'name': name.trim(), 'role': role.dbValue, 'phone': phone.trim()},
+              data: {
+                'name': name.trim(),
+                'role': role.dbValue,
+                'phone': phone.trim(),
+                'organization_name': organizationName.trim(),
+                'business_type': businessType.trim(),
+                'buyer_type': buyerType.dbValue,
+                'country': country.trim(),
+                'address': address.trim(),
+                'contact_person': contactPerson.trim(),
+              },
             )
-          : await supabase.auth.signInWithPassword(email: loginEmail, password: password);
+            .timeout(const Duration(seconds: 30));
+        debugPrint(
+          '[login] supabase.auth.signUp @ ${stopwatch.elapsedMilliseconds}ms',
+        );
+        if (response.user == null) {
+          return const AuthOutcome.failure(
+            'Could not create the account. Please try again.',
+          );
+        }
+
+        // Supabase only returns a session here when email confirmation is
+        // disabled. Never allow that shortcut: sign out and require an OTP.
+        if (response.session != null) {
+          await supabase.auth.signOut();
+        }
+
+        // `signUp` already sent the "Confirm signup" email (which contains
+        // {{ .Token }}). Do not send a second magic-link email here.
+        await ref
+            .read(emailOtpFlowProvider.notifier)
+            .start(email: loginEmail, purpose: EmailOtpPurpose.signup);
+        state = AsyncData(
+          SessionState(
+            pendingEmailVerificationEmail: loginEmail,
+            pendingEmailVerificationPurpose: EmailOtpPurpose.signup,
+          ),
+        );
+        return AuthOutcome.emailVerificationRequired(
+          loginEmail,
+          notice: 'We sent a 6-digit verification code to $loginEmail.',
+        );
+      }
+
+      final response = await supabase.auth
+          .signInWithPassword(email: loginEmail, password: password)
+          .timeout(const Duration(seconds: 30));
       debugPrint('[login] supabase.auth @ ${stopwatch.elapsedMilliseconds}ms');
 
-      if (response.user == null) return 'Auth failed.';
-      if (isSignUp && response.session == null) return 'Account created! Verify email.';
+      if (response.user == null) {
+        return const AuthOutcome.failure('Sign-in failed.');
+      }
       return await _completeCloudLogin(
         authUserId: response.user!.id,
         fallbackName: name,
         contact: loginEmail,
         fallbackRole: role,
-        isSignUp: isSignUp,
+        isSignUp: false,
         phone: phone,
         buyerType: buyerType,
         organizationName: organizationName,
+        businessType: businessType,
         country: country,
         address: address,
         contactPerson: contactPerson,
       );
     } on AuthException catch (e) {
-      return e.message;
+      final message = e.message.toLowerCase();
+      if (e.code == 'email_not_confirmed' ||
+          message.contains('not confirmed')) {
+        try {
+          await supabase.auth
+              .resend(email: loginEmail, type: OtpType.signup)
+              .timeout(const Duration(seconds: 30));
+        } catch (resendError) {
+          debugPrint('[login] resend signup code failed: $resendError');
+        }
+        await ref
+            .read(emailOtpFlowProvider.notifier)
+            .start(email: loginEmail, purpose: EmailOtpPurpose.signup);
+        state = AsyncData(
+          SessionState(
+            pendingEmailVerificationEmail: loginEmail,
+            pendingEmailVerificationPurpose: EmailOtpPurpose.signup,
+          ),
+        );
+        return AuthOutcome.emailVerificationRequired(
+          loginEmail,
+          notice:
+              'This account is not verified yet. We sent a new code to '
+              '$loginEmail.',
+        );
+      }
+      return AuthOutcome.failure(e.message);
+    } on TimeoutException {
+      return const AuthOutcome.failure(
+        'The server did not respond. Check your connection and try again.',
+      );
     } catch (e) {
-      return 'Sign-in failed: $e';
+      return AuthOutcome.failure('Sign-in failed: $e');
     }
   }
 
-  /// Sends an SMS OTP to [phone] through Supabase Auth.
-  Future<String?> sendPhoneOtp(String phone) async {
+  /// Verifies a 6-digit email code for signup or a legacy step-up login.
+  Future<AuthOutcome> verifyEmailOtp({
+    required String email,
+    required String token,
+    required EmailOtpPurpose purpose,
+  }) async {
+    final supabase = ref.read(supabaseClientProvider);
+    if (supabase == null) {
+      return const AuthOutcome.failure('Supabase not initialized.');
+    }
+    final normalized = email.trim().toLowerCase();
+    try {
+      final response = await supabase.auth
+          .verifyOTP(
+            email: normalized,
+            token: token.trim(),
+            type: purpose == EmailOtpPurpose.signup
+                ? OtpType.signup
+                : OtpType.email,
+          )
+          .timeout(const Duration(seconds: 30));
+      if (response.user == null || response.session == null) {
+        return const AuthOutcome.failure(
+          'That code is invalid or has expired. Request a new code.',
+        );
+      }
+
+      // Server-side proof: the RPC only succeeds when the JWT came from an
+      // email OTP. If the Phase 1 migration has not been applied yet the RPC
+      // is absent; the auth.users confirmation trigger still updates the
+      // profile for new signups, so this is best-effort during rollout.
+      try {
+        await ref.read(syncServiceProvider).markMyEmailVerified();
+      } catch (e) {
+        debugPrint('[auth] mark_my_email_verified unavailable: $e');
+      }
+
+      final meta = response.user!.userMetadata ?? const <String, dynamic>{};
+      final fallbackRole = UserRole.fromDb(
+        (meta['role'] as String?) ?? UserRole.resident.dbValue,
+      );
+      return await _completeCloudLogin(
+        authUserId: response.user!.id,
+        fallbackName: (meta['name'] as String?) ?? '',
+        contact: (response.user!.email ?? normalized).trim().toLowerCase(),
+        fallbackRole: fallbackRole,
+        isSignUp: purpose == EmailOtpPurpose.signup,
+        phone: (meta['phone'] as String?) ?? '',
+        buyerType: BuyerType.fromDb(
+          (meta['buyer_type'] as String?) ?? BuyerType.individual.dbValue,
+        ),
+        organizationName: (meta['organization_name'] as String?) ?? '',
+        businessType: (meta['business_type'] as String?) ?? '',
+        country: (meta['country'] as String?) ?? 'Pakistan',
+        address: (meta['address'] as String?) ?? '',
+        contactPerson: (meta['contact_person'] as String?) ?? '',
+        emailOtpVerified: true,
+      );
+    } on AuthException catch (e) {
+      return AuthOutcome.failure(e.message);
+    } on TimeoutException {
+      return const AuthOutcome.failure(
+        'The server did not respond. Check your connection and try again.',
+      );
+    } catch (e) {
+      return AuthOutcome.failure('Verification failed: $e');
+    }
+  }
+
+  /// Sends a fresh 6-digit code for the current OTP screen.
+  Future<String?> resendEmailOtp({
+    required String email,
+    required EmailOtpPurpose purpose,
+  }) async {
     final supabase = ref.read(supabaseClientProvider);
     if (supabase == null) return 'Supabase not initialized.';
-    final normalized = phone.trim();
-    if (normalized.isEmpty) return 'Enter a phone number first.';
+    final normalized = email.trim().toLowerCase();
     try {
-      await supabase.auth.signInWithOtp(phone: normalized);
+      if (purpose == EmailOtpPurpose.signup) {
+        await supabase.auth
+            .resend(email: normalized, type: OtpType.signup)
+            .timeout(const Duration(seconds: 30));
+      } else {
+        await supabase.auth
+            .signInWithOtp(email: normalized, shouldCreateUser: false)
+            .timeout(const Duration(seconds: 30));
+      }
       return null;
     } on AuthException catch (e) {
       return e.message;
+    } on TimeoutException {
+      return 'The server did not respond. Check your connection and try again.';
     } catch (e) {
-      return 'Could not send OTP: $e';
+      return 'Could not send the code: $e';
     }
   }
 
-  /// Verifies the SMS [token] and establishes the local session.
-  Future<String?> verifyPhoneOtp({
-    required String phone,
-    required String token,
-    required String name,
-    required UserRole role,
-    String organizationName = '',
-  }) async {
-    if (!role.canPublicSelfRegister) {
-      return '${role.label} accounts can only be created by a Super Admin.';
-    }
+  /// Sends a recovery code. Returns null for every valid email address so the
+  /// screen never reveals whether an account exists.
+  Future<String?> requestPasswordReset(String email) async {
     final supabase = ref.read(supabaseClientProvider);
-    if (supabase == null) return 'Supabase not initialized.';
+    if (supabase == null) return 'Cloud authentication is not configured.';
+    final normalized = email.trim().toLowerCase();
+    if (!normalized.contains('@')) {
+      return 'Enter a valid email address.';
+    }
     try {
-      final response = await supabase.auth.verifyOTP(
-        phone: phone.trim(),
-        token: token.trim(),
-        type: OtpType.sms,
-      );
+      await supabase.auth
+          .resetPasswordForEmail(normalized)
+          .timeout(const Duration(seconds: 30));
+    } catch (e) {
+      // Deliberately swallow "user not found" and SMTP detail so the UI cannot
+      // be used to enumerate registered addresses.
+      debugPrint('[recovery] resetPasswordForEmail failed: $e');
+    }
+    return null;
+  }
+
+  /// Accepts the recovery OTP and locks the app on the new-password step.
+  Future<String?> verifyRecoveryOtp({
+    required String email,
+    required String token,
+  }) async {
+    final supabase = ref.read(supabaseClientProvider);
+    if (supabase == null) return 'Cloud authentication is not configured.';
+    try {
+      final response = await supabase.auth
+          .verifyOTP(
+            email: email.trim().toLowerCase(),
+            token: token.trim(),
+            type: OtpType.recovery,
+          )
+          .timeout(const Duration(seconds: 30));
       if (response.user == null || response.session == null) {
-        return 'Invalid or expired code.';
+        return 'That code is invalid or has expired. Request a new code.';
       }
-      return await _completeCloudLogin(
-        authUserId: response.user!.id,
-        fallbackName: name.trim(),
-        contact: phone.trim(),
-        fallbackRole: role,
-        phone: phone.trim(),
-        organizationName: organizationName,
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(passwordRecoveryPendingKey, true);
+      await prefs.setString(
+        passwordRecoveryEmailKey,
+        email.trim().toLowerCase(),
       );
+      state = AsyncData(
+        SessionState(
+          passwordRecoveryRequired: true,
+          passwordRecoveryEmail: email.trim().toLowerCase(),
+        ),
+      );
+      return null;
     } on AuthException catch (e) {
       return e.message;
+    } on TimeoutException {
+      return 'The server did not respond. Check your connection and try again.';
     } catch (e) {
       return 'Verification failed: $e';
     }
   }
 
-  Future<String?> _completeCloudLogin({
+  /// Sets the new password, signs out, and clears the recovery gate.
+  Future<String?> updateRecoveredPassword(String password) async {
+    final supabase = ref.read(supabaseClientProvider);
+    if (supabase == null) return 'Cloud authentication is not configured.';
+    if (password.length < 8) {
+      return 'Password must be at least 8 characters.';
+    }
+    try {
+      await supabase.auth
+          .updateUser(UserAttributes(password: password))
+          .timeout(const Duration(seconds: 30));
+      await signOut();
+      return null;
+    } on AuthException catch (e) {
+      return e.message;
+    } on TimeoutException {
+      return 'The server did not respond. Check your connection and try again.';
+    } catch (e) {
+      return 'Could not update the password: $e';
+    }
+  }
+
+  Future<AuthOutcome> _completeCloudLogin({
     required String authUserId,
     required String fallbackName,
     required String contact,
@@ -297,34 +623,53 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
     String phone = '',
     BuyerType buyerType = BuyerType.individual,
     String organizationName = '',
+    String businessType = '',
     String country = 'Pakistan',
     String address = '',
     String contactPerson = '',
+    bool emailOtpVerified = false,
   }) async {
     final stopwatch = Stopwatch()..start();
     final repo = ref.read(repositoryProvider);
     final sync = ref.read(syncServiceProvider);
     final prefs = await SharedPreferences.getInstance();
+    final supabase = ref.read(supabaseClientProvider);
 
     // Only this request blocks the login: the profile + its society.
-    await sync.pullUserProfileAndSociety(authUserId);
+    try {
+      await sync
+          .pullUserProfileAndSociety(authUserId)
+          .timeout(const Duration(seconds: 15));
+    } catch (e) {
+      debugPrint('[login] profile fetch failed: $e');
+    }
     debugPrint('[login] profile fetched @ ${stopwatch.elapsedMilliseconds}ms');
 
     var user = await repo.getUserById(authUserId);
     if (user == null) {
       if (!isSignUp) {
-        await ref.read(supabaseClientProvider)?.auth.signOut();
-        return 'Could not load your profile from the server. Please try again.';
+        await supabase?.auth.signOut();
+        return const AuthOutcome.failure(
+          'Could not load your profile from the server. Please try again.',
+        );
       }
+      final meta =
+          supabase?.auth.currentUser?.userMetadata ?? const <String, dynamic>{};
+      final effectiveRole = UserRole.fromDb(
+        (meta['role'] as String?) ?? fallbackRole.dbValue,
+      );
       user = await repo.upsertUser(
         id: authUserId,
-        name: fallbackName,
+        name: fallbackName.trim().isEmpty
+            ? ((meta['name'] as String?) ?? '')
+            : fallbackName,
         emailOrPhone: contact,
-        phone: phone,
-        role: fallbackRole,
-        emailVerified: true,
+        phone: phone.isEmpty ? ((meta['phone'] as String?) ?? '') : phone,
+        role: effectiveRole,
+        emailVerified: emailOtpVerified,
         buyerType: buyerType,
         organizationName: organizationName,
+        businessType: businessType,
         country: country,
         address: address,
         contactPerson: contactPerson,
@@ -332,12 +677,47 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
     }
 
     if (user.status == 'suspended') {
-      await ref.read(supabaseClientProvider)?.auth.signOut();
-      return 'Account suspended.';
+      await supabase?.auth.signOut();
+      return const AuthOutcome.failure('Account suspended.');
+    }
+
+    // Server is the source of truth: the profile flag must be true. Legacy
+    // accounts flagged by the Phase 1 migration are sent through a one-time
+    // email OTP step-up instead of being allowed into the app.
+    if (!emailOtpVerified && !user.emailVerified) {
+      final pendingEmail = user.emailOrPhone.contains('@')
+          ? user.emailOrPhone.trim().toLowerCase()
+          : contact.trim().toLowerCase();
+      String? notice;
+      try {
+        await supabase?.auth
+            .signInWithOtp(email: pendingEmail, shouldCreateUser: false)
+            .timeout(const Duration(seconds: 30));
+        notice = 'We sent a 6-digit verification code to $pendingEmail.';
+      } catch (e) {
+        debugPrint('[login] step-up code failed: $e');
+        notice = 'Tap "Resend code" to request a verification code.';
+      }
+      await ref
+          .read(emailOtpFlowProvider.notifier)
+          .start(email: pendingEmail, purpose: EmailOtpPurpose.emailStepUp);
+      state = AsyncData(
+        SessionState(
+          pendingEmailVerificationEmail: pendingEmail,
+          pendingEmailVerificationPurpose: EmailOtpPurpose.emailStepUp,
+        ),
+      );
+      return AuthOutcome.emailVerificationRequired(
+        pendingEmail,
+        notice: notice,
+      );
     }
 
     await prefs.setString(_activeUserKey, user.id);
-    final society = user.societyId != null ? await repo.getSociety(user.societyId!) : null;
+    await ref.read(emailOtpFlowProvider.notifier).clear();
+    final society = user.societyId != null
+        ? await repo.getSociety(user.societyId!)
+        : null;
 
     Pool? pool;
     if (user.poolId != null) {
@@ -348,15 +728,20 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
 
     // Hand control back to the UI as soon as the session is usable.
     state = AsyncData(SessionState(user: user, society: society, pool: pool));
-    debugPrint('[login] session ready (blocking) @ ${stopwatch.elapsedMilliseconds}ms');
+    debugPrint(
+      '[login] session ready (blocking) @ ${stopwatch.elapsedMilliseconds}ms',
+    );
 
     // Catalogs, trees, measurements and notifications warm in the background.
     unawaited(_warmCloudCaches(user: user, society: society));
-    return null;
+    return const AuthOutcome.success();
   }
 
   /// Background data warm-up after a successful login. Never blocks the UI.
-  Future<void> _warmCloudCaches({required User user, required Society? society}) async {
+  Future<void> _warmCloudCaches({
+    required User user,
+    required Society? society,
+  }) async {
     final stopwatch = Stopwatch()..start();
     final sync = ref.read(syncServiceProvider);
     try {
@@ -365,15 +750,102 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
         final societies = await sync.pullSocieties();
         await sync.syncAll();
         // Bounded fan-out: only the society data that dashboards aggregate.
-        await Future.wait(societies.take(3).map((s) => sync.syncAll(societyId: s.id)));
+        await Future.wait(
+          societies.take(3).map((s) => sync.syncAll(societyId: s.id)),
+        );
       } else {
         await sync.syncAll(societyId: user.societyId);
       }
     } catch (e) {
       debugPrint('[login] background sync failed: $e');
     } finally {
-      debugPrint('[login] background sync finished @ ${stopwatch.elapsedMilliseconds}ms');
+      debugPrint(
+        '[login] background sync finished @ ${stopwatch.elapsedMilliseconds}ms',
+      );
       ref.read(refreshCounterProvider.notifier).bump();
+    }
+  }
+
+  /// Starts Google OAuth sign-in. On web this redirects to Google and back;
+  /// the session is picked up automatically on return.
+  Future<AuthOutcome> signInWithGoogle() async {
+    final supabase = ref.read(supabaseClientProvider);
+    if (supabase == null) {
+      return const AuthOutcome.failure('Supabase not initialized.');
+    }
+    try {
+      await supabase.auth.signInWithOAuth(
+        OAuthProvider.google,
+        // Mobile needs a registered deep-link scheme; web uses the site URL.
+        redirectTo: kIsWeb ? null : 'carboncredit://login-callback',
+      );
+      return const AuthOutcome.success();
+    } on AuthException catch (e) {
+      return AuthOutcome.failure(e.message);
+    } catch (e) {
+      return AuthOutcome.failure('Google sign-in failed: $e');
+    }
+  }
+
+  /// Finishes an OAuth registration: the user picks their role and profile
+  /// details server-side via the complete_my_registration RPC.
+  Future<AuthOutcome> completeRegistration({
+    required String name,
+    required String phone,
+    required UserRole role,
+    required BuyerType buyerType,
+    required String organizationName,
+    required String businessType,
+    required String country,
+    required String address,
+    required String contactPerson,
+  }) async {
+    final supabase = ref.read(supabaseClientProvider);
+    if (supabase == null) {
+      return const AuthOutcome.failure('Supabase not initialized.');
+    }
+    if (!role.canPublicSelfRegister) {
+      return AuthOutcome.failure(
+        '${role.label} accounts can only be created by a Super Admin.',
+      );
+    }
+    try {
+      await supabase
+          .rpc(
+            'complete_my_registration',
+            params: {
+              'p_name': name.trim(),
+              'p_phone': phone.trim(),
+              'p_role': role.dbValue,
+              'p_buyer_type': buyerType.dbValue,
+              'p_organization_name': organizationName.trim(),
+              'p_business_type': businessType.trim(),
+              'p_country': country.trim(),
+              'p_address': address.trim(),
+              'p_contact_person': contactPerson.trim(),
+            },
+          )
+          .timeout(const Duration(seconds: 30));
+      final uid = supabase.auth.currentUser?.id;
+      if (uid != null) {
+        try {
+          await ref
+              .read(syncServiceProvider)
+              .pullUserProfileAndSociety(uid);
+        } catch (_) {}
+      }
+      ref.invalidateSelf();
+      return const AuthOutcome.success();
+    } on AuthException catch (e) {
+      return AuthOutcome.failure(e.message);
+    } on PostgrestException catch (e) {
+      return AuthOutcome.failure(e.message);
+    } on TimeoutException {
+      return const AuthOutcome.failure(
+        'The server did not respond. Check your connection and try again.',
+      );
+    } catch (e) {
+      return AuthOutcome.failure('Could not save your registration: $e');
     }
   }
 
@@ -404,18 +876,30 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
         if (email != null && email.isNotEmpty) return email;
       } catch (_) {}
     }
-    final matches = await ref.read(repositoryProvider).getUsersByEmailOrPhone(contact);
+    final matches = await ref
+        .read(repositoryProvider)
+        .getUsersByEmailOrPhone(contact);
     if (matches.isNotEmpty) {
       return _pickLoginAccount(matches, contact: contact).emailOrPhone;
     }
     return null;
   }
 
-  User _pickLoginAccount(List<User> matches, {required String contact, String? password}) {
+  User _pickLoginAccount(
+    List<User> matches, {
+    required String contact,
+    String? password,
+  }) {
     final normalized = contact.trim().toLowerCase();
     final candidates = password == null
         ? matches
-        : matches.where((u) => u.passwordHash.isEmpty || PasswordHasher.verify(password, u.passwordHash)).toList();
+        : matches
+              .where(
+                (u) =>
+                    u.passwordHash.isEmpty ||
+                    PasswordHasher.verify(password, u.passwordHash),
+              )
+              .toList();
     if (candidates.isEmpty) return matches.first;
 
     int score(User u) {
@@ -457,8 +941,13 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
 
     if (!isSignUp) {
       if (matches.isEmpty) return 'Account not found.';
-      final signedIn = _pickLoginAccount(matches, contact: contact, password: password);
-      if (signedIn.passwordHash.isNotEmpty && !PasswordHasher.verify(password, signedIn.passwordHash)) {
+      final signedIn = _pickLoginAccount(
+        matches,
+        contact: contact,
+        password: password,
+      );
+      if (signedIn.passwordHash.isNotEmpty &&
+          !PasswordHasher.verify(password, signedIn.passwordHash)) {
         return 'Incorrect password.';
       }
       await prefs.setString(_activeUserKey, signedIn.id);
@@ -467,17 +956,19 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
           : null;
       final poolId = signedIn.poolId ?? society?.poolId;
       final pool = poolId != null ? await repo.getPool(poolId) : null;
-      state = AsyncData(SessionState(
-        user: signedIn,
-        society: society,
-        pool: pool,
-      ));
+      state = AsyncData(
+        SessionState(user: signedIn, society: society, pool: pool),
+      );
       ref.read(refreshCounterProvider.notifier).bump();
-      debugPrint('[login] offline sign-in @ ${stopwatch.elapsedMilliseconds}ms');
+      debugPrint(
+        '[login] offline sign-in @ ${stopwatch.elapsedMilliseconds}ms',
+      );
       return null;
     }
 
-    if (!role.canPublicSelfRegister) return '${role.label} accounts cannot self-register.';
+    if (!role.canPublicSelfRegister) {
+      return '${role.label} accounts cannot self-register.';
+    }
 
     final existing = matches.isEmpty ? null : matches.first;
     final user = await repo.upsertUser(
@@ -500,7 +991,15 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
     return null;
   }
 
-  Future<void> createStaffAccount({required String name, required String email, required String username, required String phone, required UserRole role, required String societyId, required String initialPassword}) async {
+  Future<void> createStaffAccount({
+    required String name,
+    required String email,
+    required String username,
+    required String phone,
+    required UserRole role,
+    required String societyId,
+    required String initialPassword,
+  }) async {
     final actor = state.value?.user;
     if (actor == null || !UserRole.fromDb(actor.role).isSuperAdmin) {
       throw StateError('Only a Super Admin can create staff accounts.');
@@ -571,7 +1070,9 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
     }
 
     try {
-      await ref.read(repositoryProvider).createStaffAccountBySuperAdmin(
+      await ref
+          .read(repositoryProvider)
+          .createStaffAccountBySuperAdmin(
             actorId: actor.id,
             id: userId,
             name: name,
@@ -661,7 +1162,8 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
     final supabase = ref.read(supabaseClientProvider);
     final authUser = supabase?.auth.currentUser;
     if (supabase != null && authUser != null) {
-      final email = authUser.email ??
+      final email =
+          authUser.email ??
           (current.emailOrPhone.contains('@') ? current.emailOrPhone : null);
       if (email == null) {
         return 'No email address is linked to this cloud account.';
@@ -690,18 +1192,30 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
       societyId: current.societyId,
       passwordHash: PasswordHasher.hash(newPassword),
     );
-    state = AsyncData(SessionState(
-      user: await repo.getUserById(current.id),
-      society: state.value?.society,
-    ));
+    state = AsyncData(
+      SessionState(
+        user: await repo.getUserById(current.id),
+        society: state.value?.society,
+      ),
+    );
     return null;
   }
-
 
   Future<void> signOut() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_activeUserKey);
+    await prefs.remove(passwordRecoveryPendingKey);
+    await prefs.remove(passwordRecoveryEmailKey);
+    await prefs.remove(pendingEmailKey);
+    await prefs.remove(pendingEmailPurposeKey);
+    await ref.read(emailOtpFlowProvider.notifier).clear();
     await ref.read(supabaseClientProvider)?.auth.signOut();
+    // Never leave the previous account's rows on a shared device.
+    try {
+      await ref.read(repositoryProvider).clearSessionCache();
+    } catch (_) {
+      // Best-effort: sign-out must still complete if the cache is locked.
+    }
     state = const AsyncData(SessionState());
   }
 
@@ -714,22 +1228,54 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
 
   Future<bool> joinSocietyByCode(String code) async {
     final sync = ref.read(syncServiceProvider);
-    final soc = await sync.lookupAndJoinSocietyRemote(code);
-    if (soc != null) { await build(); return true; }
-    return false;
+    try {
+      final soc = await sync.lookupAndJoinSocietyRemote(code);
+      if (soc == null) return false;
+
+      // The RPC updates the cloud profile; pull it before rebuilding the
+      // session or the router still sees `hasSociety == false` and keeps the
+      // onboarding screen open (the "nothing happens" bug).
+      final authUser = ref.read(supabaseClientProvider)?.auth.currentUser;
+      if (authUser != null) {
+        await sync.pullUserProfileAndSociety(authUser.id);
+      }
+      state = AsyncData(await build());
+      ref.read(refreshCounterProvider.notifier).bump();
+      return true;
+    } catch (e) {
+      debugPrint('[join] society join failed: $e');
+      rethrow;
+    }
   }
 
-  Future<void> createSociety({required String name, required String city, required String country}) async {
+  Future<void> createSociety({
+    required String name,
+    required String city,
+    required String country,
+  }) async {
     final actor = state.value?.user;
     if (actor == null) return;
-    await ref.read(repositoryProvider).createSociety(name: name, city: city, country: country, actorId: actor.id);
-    await build();
+    await ref
+        .read(repositoryProvider)
+        .createSociety(
+          name: name,
+          city: city,
+          country: country,
+          actorId: actor.id,
+        );
+    state = AsyncData(await build());
+    ref.read(refreshCounterProvider.notifier).bump();
   }
 
-  Future<DemoSeedSummary> seedTestingDataset() async => DemoSeedService(ref.read(databaseProvider)).seedAll();
-  Future<DemoSeedSummary> resetAndReseedDemoData() async => DemoSeedService(ref.read(databaseProvider)).resetAndReseed();
+  Future<DemoSeedSummary> seedTestingDataset() async =>
+      DemoSeedService(ref.read(databaseProvider)).seedAll();
+  Future<DemoSeedSummary> resetAndReseedDemoData() async =>
+      DemoSeedService(ref.read(databaseProvider)).resetAndReseed();
 }
-final sessionProvider = AsyncNotifierProvider<SessionNotifier, SessionState>(SessionNotifier.new);
+
+final sessionProvider = AsyncNotifierProvider<SessionNotifier, SessionState>(
+  SessionNotifier.new,
+);
 
 // --- Data Summary Providers ---
 
@@ -750,14 +1296,22 @@ final myHousesProvider = FutureProvider<List<HouseSummary>>((ref) async {
   final session = await ref.watch(sessionProvider.future);
   if (session.user == null || session.society == null) return [];
   final repo = ref.watch(repositoryProvider);
-  final houses = session.role.canVerifyTrees ? await repo.getHousesInSociety(session.society!.id) : await repo.getHousesForUser(session.user!.id, session.society!.id);
+  final houses = session.role.canVerifyTrees
+      ? await repo.getHousesInSociety(session.society!.id)
+      : await repo.getHousesForUser(session.user!.id, session.society!.id);
   return Future.wait(houses.map((h) => repo.getHouseSummary(h.id)));
 });
-final houseSummaryProvider = FutureProvider.family<HouseSummary, String>((ref, houseId) {
+final houseSummaryProvider = FutureProvider.family<HouseSummary, String>((
+  ref,
+  houseId,
+) {
   ref.watch(refreshCounterProvider);
   return ref.watch(repositoryProvider).getHouseSummary(houseId);
 });
-final treeSummaryProvider = FutureProvider.family<TreeSummary, String>((ref, treeId) {
+final treeSummaryProvider = FutureProvider.family<TreeSummary, String>((
+  ref,
+  treeId,
+) {
   ref.watch(refreshCounterProvider);
   return ref.watch(repositoryProvider).getTreeSummary(treeId);
 });
@@ -765,13 +1319,16 @@ final societySummaryProvider = FutureProvider<SocietySummary?>((ref) async {
   ref.watch(refreshCounterProvider);
   final session = await ref.watch(sessionProvider.future);
   if (session.society == null) return null;
+  // Society totals are staff-only; residents/commercial users see their own
+  // personal carbon summary instead.
+  if (!session.role.canVerifyTrees) return null;
   return ref.watch(repositoryProvider).getSocietySummary(session.society!.id);
 });
 final societySummaryByIdProvider =
     FutureProvider.family<SocietySummary, String>((ref, societyId) {
-  ref.watch(refreshCounterProvider);
-  return ref.watch(repositoryProvider).getSocietySummary(societyId);
-});
+      ref.watch(refreshCounterProvider);
+      return ref.watch(repositoryProvider).getSocietySummary(societyId);
+    });
 final poolSummaryProvider = FutureProvider<PoolSummary?>((ref) async {
   ref.watch(refreshCounterProvider);
   final session = await ref.watch(sessionProvider.future);
@@ -779,8 +1336,10 @@ final poolSummaryProvider = FutureProvider<PoolSummary?>((ref) async {
   if (poolId == null) return null;
   return ref.watch(repositoryProvider).getPoolSummary(poolId);
 });
-final poolSummaryByIdProvider =
-    FutureProvider.family<PoolSummary, String>((ref, poolId) {
+final poolSummaryByIdProvider = FutureProvider.family<PoolSummary, String>((
+  ref,
+  poolId,
+) {
   ref.watch(refreshCounterProvider);
   return ref.watch(repositoryProvider).getPoolSummary(poolId);
 });
@@ -788,12 +1347,15 @@ final allPoolsProvider = FutureProvider<List<Pool>>((ref) {
   ref.watch(refreshCounterProvider);
   return ref.watch(repositoryProvider).getAllPools();
 });
-final flaggedMeasurementsProvider = FutureProvider<List<FlaggedMeasurementItem>>((ref) async {
-  ref.watch(refreshCounterProvider);
-  final session = await ref.watch(sessionProvider.future);
-  if (session.society == null) return [];
-  return ref.watch(repositoryProvider).getFlaggedMeasurementsForSociety(session.society!.id);
-});
+final flaggedMeasurementsProvider =
+    FutureProvider<List<FlaggedMeasurementItem>>((ref) async {
+      ref.watch(refreshCounterProvider);
+      final session = await ref.watch(sessionProvider.future);
+      if (session.society == null) return [];
+      return ref
+          .watch(repositoryProvider)
+          .getFlaggedMeasurementsForSociety(session.society!.id);
+    });
 final societyAreasProvider = FutureProvider<List<SocietyArea>>((ref) async {
   ref.watch(refreshCounterProvider);
   final session = await ref.watch(sessionProvider.future);
@@ -803,20 +1365,43 @@ final societyAreasProvider = FutureProvider<List<SocietyArea>>((ref) async {
 final societyTreesProvider = FutureProvider<List<Tree>>((ref) async {
   ref.watch(refreshCounterProvider);
   final session = await ref.watch(sessionProvider.future);
-  if (session.society == null) return [];
-  return ref.watch(repositoryProvider).getSocietyTrees(session.society!.id);
+  if (session.society == null || session.user == null) return [];
+  final repo = ref.watch(repositoryProvider);
+  final all = await repo.getSocietyTrees(session.society!.id);
+  if (session.role.canVerifyTrees) return all;
+  final myHouses = await repo.getHousesForUser(
+    session.user!.id,
+    session.society!.id,
+  );
+  final myHouseIds = myHouses.map((h) => h.id).toSet();
+  return all
+      .where(
+        (t) =>
+            t.ownershipType == TreeOwnershipType.publicSociety.dbValue ||
+            (t.houseId != null && myHouseIds.contains(t.houseId)),
+      )
+      .toList();
 });
 final treeRequestsProvider = FutureProvider<List<TreeRequest>>((ref) async {
   ref.watch(refreshCounterProvider);
   final session = await ref.watch(sessionProvider.future);
   if (session.society == null || session.user == null) return [];
-  return ref.watch(repositoryProvider).getTreeRequests(societyId: session.society!.id, requestedBy: session.role == UserRole.resident ? session.user!.id : null);
+  return ref
+      .watch(repositoryProvider)
+      .getTreeRequests(
+        societyId: session.society!.id,
+        requestedBy: session.role.isResidentLike
+            ? session.user!.id
+            : null,
+      );
 });
 final inspectionsProvider = FutureProvider<List<TreeInspection>>((ref) async {
   ref.watch(refreshCounterProvider);
   final session = await ref.watch(sessionProvider.future);
   if (session.society == null) return [];
-  return ref.watch(repositoryProvider).getInspectionsForSociety(session.society!.id);
+  return ref
+      .watch(repositoryProvider)
+      .getInspectionsForSociety(session.society!.id);
 });
 final campaignsProvider = FutureProvider<List<PlantationCampaign>>((ref) async {
   ref.watch(refreshCounterProvider);
@@ -828,7 +1413,70 @@ final adoptionsProvider = FutureProvider<List<TreeAdoption>>((ref) async {
   ref.watch(refreshCounterProvider);
   final session = await ref.watch(sessionProvider.future);
   if (session.society == null || session.user == null) return [];
-  return ref.watch(repositoryProvider).getAdoptionsForSociety(session.society!.id, userId: session.role == UserRole.resident ? session.user!.id : null);
+  return ref
+      .watch(repositoryProvider)
+      .getAdoptionsForSociety(
+        session.society!.id,
+        userId: session.role.isResidentLike ? session.user!.id : null,
+      );
+});
+
+/// Trees a resident/commercial member is allowed to adopt: public society trees
+/// plus their own private trees. Other residents' private trees never appear.
+final eligibleAdoptionTreesProvider = FutureProvider<List<Tree>>((ref) async {
+  ref.watch(refreshCounterProvider);
+  final session = await ref.watch(sessionProvider.future);
+  if (session.society == null || session.user == null) return [];
+  final repo = ref.watch(repositoryProvider);
+  final all = await repo.getSocietyTrees(session.society!.id);
+  final myHouses = await repo.getHousesForUser(
+    session.user!.id,
+    session.society!.id,
+  );
+  final myHouseIds = myHouses.map((h) => h.id).toSet();
+  return all
+      .where(
+        (t) =>
+            t.ownershipType == TreeOwnershipType.publicSociety.dbValue ||
+            (t.houseId != null && myHouseIds.contains(t.houseId)),
+      )
+      .toList();
+});
+
+/// Adoption requests awaiting staff review.
+final pendingAdoptionsProvider = FutureProvider<List<TreeAdoption>>((ref) async {
+  ref.watch(refreshCounterProvider);
+  final session = await ref.watch(sessionProvider.future);
+  if (session.society == null) return [];
+  return ref.watch(repositoryProvider).getAdoptionsForSociety(
+        session.society!.id,
+        statuses: const ['pending'],
+      );
+});
+
+/// The signed-in member's own adoptions (all statuses).
+final myAdoptionsProvider = FutureProvider<List<TreeAdoption>>((ref) async {
+  ref.watch(refreshCounterProvider);
+  final session = await ref.watch(sessionProvider.future);
+  if (session.user == null) return [];
+  return ref.watch(repositoryProvider).getAdoptionsForUser(session.user!.id);
+});
+
+/// Care logs that still need an officer/admin decision.
+final careLogsToVerifyProvider = FutureProvider<List<TreeCareLog>>((ref) async {
+  ref.watch(refreshCounterProvider);
+  final session = await ref.watch(sessionProvider.future);
+  if (session.society == null) return [];
+  return ref.watch(repositoryProvider).getCareLogsForSociety(
+        session.society!.id,
+        status: 'logged',
+      );
+});
+
+final careLogsForAdoptionProvider =
+    FutureProvider.family<List<TreeCareLog>, String>((ref, adoptionId) {
+  ref.watch(refreshCounterProvider);
+  return ref.watch(repositoryProvider).getCareLogsForAdoption(adoptionId);
 });
 final emissionsProvider = FutureProvider<List<EmissionRecord>>((ref) async {
   ref.watch(refreshCounterProvider);
@@ -840,7 +1488,9 @@ final netFootprintProvider = FutureProvider<SocietyNetFootprint?>((ref) async {
   ref.watch(refreshCounterProvider);
   final session = await ref.watch(sessionProvider.future);
   if (session.society == null) return null;
-  return ref.watch(repositoryProvider).getSocietyNetFootprint(session.society!.id);
+  return ref
+      .watch(repositoryProvider)
+      .getSocietyNetFootprint(session.society!.id);
 });
 final carbonProjectsProvider = FutureProvider<List<CarbonProject>>((ref) async {
   ref.watch(refreshCounterProvider);
@@ -852,18 +1502,26 @@ final carbonProjectsProvider = FutureProvider<List<CarbonProject>>((ref) async {
       session.society == null) {
     return ref.watch(repositoryProvider).getCarbonProjects();
   }
-  return ref.watch(repositoryProvider).getCarbonProjects(societyId: session.society!.id);
+  return ref
+      .watch(repositoryProvider)
+      .getCarbonProjects(societyId: session.society!.id);
 });
-final marketplaceListingsProvider = FutureProvider<List<MarketplaceListing>>((ref) async {
+final marketplaceListingsProvider = FutureProvider<List<MarketplaceListing>>((
+  ref,
+) async {
   ref.watch(refreshCounterProvider);
   final session = await ref.watch(sessionProvider.future);
-  return ref.watch(repositoryProvider).getMarketplaceListings(societyId: session.society?.id);
+  return ref
+      .watch(repositoryProvider)
+      .getMarketplaceListings(societyId: session.society?.id);
 });
 final purchasesProvider = FutureProvider<List<Purchase>>((ref) async {
   ref.watch(refreshCounterProvider);
   final session = await ref.watch(sessionProvider.future);
   if (session.user == null) return [];
-  if (session.role == UserRole.superAdmin) return ref.watch(repositoryProvider).getAllPurchases();
+  if (session.role == UserRole.superAdmin) {
+    return ref.watch(repositoryProvider).getAllPurchases();
+  }
   return ref.watch(repositoryProvider).getPurchasesForBuyer(session.user!.id);
 });
 final retirementsProvider = FutureProvider<List<CreditRetirement>>((ref) async {
@@ -876,7 +1534,12 @@ final notificationsProvider = FutureProvider<List<Notification>>((ref) async {
   ref.watch(refreshCounterProvider);
   final session = await ref.watch(sessionProvider.future);
   if (session.user == null) return [];
-  return ref.watch(repositoryProvider).getNotifications(userId: session.user!.id, societyId: session.society?.id);
+  return ref
+      .watch(repositoryProvider)
+      .getNotifications(
+        userId: session.user!.id,
+        societyId: session.society?.id,
+      );
 });
 final unreadNotificationsCountProvider = FutureProvider<int>((ref) async {
   final list = await ref.watch(notificationsProvider.future);
@@ -886,15 +1549,26 @@ final complaintsProvider = FutureProvider<List<Complaint>>((ref) async {
   ref.watch(refreshCounterProvider);
   final session = await ref.watch(sessionProvider.future);
   if (session.society == null || session.user == null) return [];
-  return ref.watch(repositoryProvider).getComplaints(societyId: session.society!.id, submittedBy: session.role == UserRole.resident ? session.user!.id : null);
+  return ref
+      .watch(repositoryProvider)
+      .getComplaints(
+        societyId: session.society!.id,
+        submittedBy: session.role.isResidentLike
+            ? session.user!.id
+            : null,
+      );
 });
 final documentsProvider = FutureProvider<List<Document>>((ref) async {
   ref.watch(refreshCounterProvider);
   final session = await ref.watch(sessionProvider.future);
   if (session.society == null) return [];
-  return ref.watch(repositoryProvider).getDocuments(societyId: session.society!.id);
+  return ref
+      .watch(repositoryProvider)
+      .getDocuments(societyId: session.society!.id);
 });
-final platformOverviewProvider = FutureProvider<PlatformOverviewStats>((ref) async {
+final platformOverviewProvider = FutureProvider<PlatformOverviewStats>((
+  ref,
+) async {
   ref.watch(refreshCounterProvider);
   return ref.watch(repositoryProvider).getPlatformOverview();
 });
@@ -905,13 +1579,19 @@ final allSocietiesProvider = FutureProvider<List<Society>>((ref) async {
 final allUsersProvider = FutureProvider<List<User>>((ref) async {
   ref.watch(refreshCounterProvider);
   final session = await ref.watch(sessionProvider.future);
-  return ref.watch(repositoryProvider).getAllUsers(societyId: session.society?.id);
+  return ref
+      .watch(repositoryProvider)
+      .getAllUsers(societyId: session.society?.id);
 });
-final housesPendingVerificationProvider = FutureProvider<List<House>>((ref) async {
+final housesPendingVerificationProvider = FutureProvider<List<House>>((
+  ref,
+) async {
   ref.watch(refreshCounterProvider);
   final session = await ref.watch(sessionProvider.future);
   if (session.society == null) return [];
-  return ref.watch(repositoryProvider).getHousesForVerification(session.society!.id);
+  return ref
+      .watch(repositoryProvider)
+      .getHousesForVerification(session.society!.id);
 });
 final unsyncedCountProvider = FutureProvider<int>((ref) async {
   ref.watch(refreshCounterProvider);

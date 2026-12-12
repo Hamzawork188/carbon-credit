@@ -184,8 +184,8 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
           ...validation.issues.map(
             (issue) => Card(
               color: issue.severity == ValidationSeverity.error
-                  ? Colors.red.shade50
-                  : Colors.amber.shade50,
+                  ? AppTheme.softTint(context, Colors.red.shade50)
+                  : AppTheme.softTint(context, Colors.amber.shade50),
               child: ListTile(
                 leading: Icon(
                   issue.severity == ValidationSeverity.error
@@ -203,7 +203,7 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
         if (result != null) ...[
           const SizedBox(height: 8),
           Card(
-            color: Colors.green.shade50,
+            color: AppTheme.softTint(context, Colors.green.shade50),
             child: Padding(
               padding: const EdgeInsets.all(16),
               child: Column(
@@ -211,14 +211,14 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
                 children: [
                   Row(
                     children: [
-                      const Icon(Icons.eco, color: AppTheme.forestPrimary),
+                      Icon(Icons.eco, color: AppTheme.accentOf(context)),
                       const SizedBox(width: 8),
                       Text(
                         'Estimated Stock Result',
                         style:
                             Theme.of(context).textTheme.titleMedium?.copyWith(
                                   fontWeight: FontWeight.bold,
-                                  color: AppTheme.forestPrimary,
+                                  color: AppTheme.accentOf(context),
                                 ),
                       ),
                     ],

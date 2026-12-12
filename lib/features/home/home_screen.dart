@@ -6,6 +6,7 @@ import '../../core/localization/app_localizations.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../data/repositories/carbon_repository_workflows.dart';
+import '../../domain/models/carbon_calculation.dart';
 import '../../domain/models/domain_enums.dart';
 import '../../domain/models/tree_summary.dart';
 import '../providers/app_providers.dart';
@@ -19,17 +20,22 @@ class HomeScreen extends ConsumerWidget {
     final session = ref.read(sessionProvider).value;
     final user = session?.user;
     final society = session?.society;
-    if (user == null || society == null) return;
+    if (session == null || user == null || society == null) return;
 
     final houseNoCtrl = TextEditingController();
     final blockCtrl = TextEditingController();
     final streetCtrl = TextEditingController();
     final addressCtrl = TextEditingController();
-    final ownerCtrl = TextEditingController(text: user.name);
+    final ownerCtrl = TextEditingController(
+      text: (session.role.isCommercial && user.organizationName.isNotEmpty)
+          ? user.organizationName
+          : user.name,
+    );
     var ownership = PropertyOwnershipStatus.owner;
-    var unitType = UnitType.home;
+    var unitType = session.role.isCommercial ? UnitType.shop : UnitType.home;
     var skipCnicForTesting = true;
-    final isResident = session!.role == UserRole.resident;
+    final isResident = session.role.isResidentLike;
+    final isCommercial = session.role.isCommercial;
 
     try {
       final created = await showDialog<bool>(
@@ -37,7 +43,11 @@ class HomeScreen extends ConsumerWidget {
         builder: (ctx) => StatefulBuilder(
           builder: (ctx, setLocal) => AlertDialog(
             title: Text(
-              isResident ? 'Submit House Registration' : 'Add Approved House',
+              isCommercial
+                  ? 'Submit Commercial Unit Registration'
+                  : isResident
+                  ? 'Submit House Registration'
+                  : 'Add Approved House',
             ),
             content: SingleChildScrollView(
               child: Column(
@@ -45,8 +55,11 @@ class HomeScreen extends ConsumerWidget {
                 children: [
                   TextField(
                     controller: houseNoCtrl,
-                    decoration:
-                        const InputDecoration(labelText: 'House Number *'),
+                    decoration: InputDecoration(
+                      labelText: isCommercial
+                          ? 'Shop / Office Number *'
+                          : 'House Number *',
+                    ),
                   ),
                   const SizedBox(height: 8),
                   Row(
@@ -54,16 +67,18 @@ class HomeScreen extends ConsumerWidget {
                       Expanded(
                         child: TextField(
                           controller: blockCtrl,
-                          decoration:
-                              const InputDecoration(labelText: 'Block / Sector'),
+                          decoration: const InputDecoration(
+                            labelText: 'Block / Sector',
+                          ),
                         ),
                       ),
                       const SizedBox(width: 8),
                       Expanded(
                         child: TextField(
                           controller: streetCtrl,
-                          decoration:
-                              const InputDecoration(labelText: 'Street No'),
+                          decoration: const InputDecoration(
+                            labelText: 'Street No',
+                          ),
                         ),
                       ),
                     ],
@@ -71,22 +86,28 @@ class HomeScreen extends ConsumerWidget {
                   const SizedBox(height: 8),
                   TextField(
                     controller: addressCtrl,
-                    decoration:
-                        const InputDecoration(labelText: 'Property Address'),
+                    decoration: const InputDecoration(
+                      labelText: 'Property Address',
+                    ),
                   ),
                   const SizedBox(height: 8),
                   TextField(
                     controller: ownerCtrl,
-                    decoration:
-                        const InputDecoration(labelText: 'Owner Name *'),
+                    decoration: InputDecoration(
+                      labelText: isCommercial
+                          ? 'Owner / Business Name *'
+                          : 'Owner Name *',
+                    ),
                   ),
                   const SizedBox(height: 8),
                   DropdownButtonFormField<UnitType>(
                     initialValue: unitType,
                     decoration: const InputDecoration(labelText: 'Unit Type'),
                     items: UnitType.values
-                        .map((t) =>
-                            DropdownMenuItem(value: t, child: Text(t.label)))
+                        .map(
+                          (t) =>
+                              DropdownMenuItem(value: t, child: Text(t.label)),
+                        )
                         .toList(),
                     onChanged: (v) => setLocal(() => unitType = v ?? unitType),
                   ),
@@ -94,10 +115,13 @@ class HomeScreen extends ConsumerWidget {
                   DropdownButtonFormField<PropertyOwnershipStatus>(
                     initialValue: ownership,
                     decoration: const InputDecoration(
-                        labelText: 'Occupancy (Owner/Tenant)'),
+                      labelText: 'Occupancy (Owner/Tenant)',
+                    ),
                     items: PropertyOwnershipStatus.values
-                        .map((o) =>
-                            DropdownMenuItem(value: o, child: Text(o.label)))
+                        .map(
+                          (o) =>
+                              DropdownMenuItem(value: o, child: Text(o.label)),
+                        )
                         .toList(),
                     onChanged: (v) =>
                         setLocal(() => ownership = v ?? ownership),
@@ -108,8 +132,7 @@ class HomeScreen extends ConsumerWidget {
                       title: const Text('Skip CNIC for Testing'),
                       subtitle: const Text('Testing / Identity Not Verified'),
                       value: skipCnicForTesting,
-                      onChanged: (v) =>
-                          setLocal(() => skipCnicForTesting = v),
+                      onChanged: (v) => setLocal(() => skipCnicForTesting = v),
                     ),
                 ],
               ),
@@ -126,35 +149,31 @@ class HomeScreen extends ConsumerWidget {
                     return;
                   }
                   try {
-                    await ref.read(repositoryProvider).createHouse(
+                    // Server-first: the house and its membership are stored
+                    // atomically before we claim success.
+                    await ref
+                        .read(syncServiceProvider)
+                        .createHouseApplicationRemote(
                           societyId: society.id,
                           houseNo: houseNoCtrl.text,
                           block: blockCtrl.text,
                           streetNo: streetCtrl.text,
                           propertyAddress: addressCtrl.text,
                           ownerName: ownerCtrl.text,
-                          type: unitType,
-                          ownershipStatus: ownership,
-                          verificationStatus: isResident
-                              ? HouseVerificationStatus.pending
-                              : HouseVerificationStatus.approved,
+                          type: unitType.dbValue,
+                          ownershipStatus: ownership.dbValue,
                           testingIdentitySkipped:
                               isResident && skipCnicForTesting,
-                          userId: user.id,
                         );
-                    try {
-                      await ref
-                          .read(syncServiceProvider)
-                          .syncAll(societyId: society.id);
-                    } catch (_) {}
+                    ref.read(refreshCounterProvider.notifier).bump();
                     if (ctx.mounted) Navigator.pop(ctx, true);
                     if (context.mounted) {
                       ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(
                           content: Text(
                             isResident
-                                ? 'Unit application submitted! Waiting for Group / Estate Admin approval before adding trees.'
-                                : 'Unit added and approved.',
+                                ? 'Unit saved to the server! Waiting for Group / Estate Admin approval before adding trees.'
+                                : 'Unit saved and approved on the server.',
                           ),
                         ),
                       );
@@ -162,7 +181,9 @@ class HomeScreen extends ConsumerWidget {
                   } catch (e) {
                     if (ctx.mounted) {
                       ScaffoldMessenger.of(ctx).showSnackBar(
-                        SnackBar(content: Text('$e')),
+                        SnackBar(
+                          content: Text('Could not save: $e Please retry.'),
+                        ),
                       );
                     }
                   }
@@ -226,8 +247,9 @@ class HomeScreen extends ConsumerWidget {
                   const SizedBox(height: 8),
                   TextField(
                     controller: blockCtrl,
-                    decoration:
-                        const InputDecoration(labelText: 'Block / Sector'),
+                    decoration: const InputDecoration(
+                      labelText: 'Block / Sector',
+                    ),
                   ),
                   const SizedBox(height: 8),
                   TextField(
@@ -237,16 +259,19 @@ class HomeScreen extends ConsumerWidget {
                   const SizedBox(height: 8),
                   TextField(
                     controller: addrCtrl,
-                    decoration:
-                        const InputDecoration(labelText: 'Property Address'),
+                    decoration: const InputDecoration(
+                      labelText: 'Property Address',
+                    ),
                   ),
                   const SizedBox(height: 8),
                   DropdownButtonFormField<PropertyOwnershipStatus>(
                     initialValue: ownership,
                     decoration: const InputDecoration(labelText: 'Ownership'),
                     items: PropertyOwnershipStatus.values
-                        .map((o) =>
-                            DropdownMenuItem(value: o, child: Text(o.label)))
+                        .map(
+                          (o) =>
+                              DropdownMenuItem(value: o, child: Text(o.label)),
+                        )
                         .toList(),
                     onChanged: (v) =>
                         setLocal(() => ownership = v ?? ownership),
@@ -262,8 +287,9 @@ class HomeScreen extends ConsumerWidget {
             ),
             actions: [
               TextButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  child: const Text('Cancel')),
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Cancel'),
+              ),
               FilledButton(
                 onPressed: () async {
                   await ref
@@ -303,7 +329,10 @@ class HomeScreen extends ConsumerWidget {
     ref.read(refreshCounterProvider.notifier).bump();
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(report.message ?? 'Sync finished.')),
+        SnackBar(
+          content: Text(report.message ?? 'Sync finished.'),
+          backgroundColor: report.failedCount > 0 ? Colors.red.shade700 : null,
+        ),
       );
     }
   }
@@ -315,6 +344,7 @@ class HomeScreen extends ConsumerWidget {
     final housesAsync = ref.watch(myHousesProvider);
     final societyAsync = ref.watch(societySummaryProvider);
     final unsyncedAsync = ref.watch(unsyncedCountProvider);
+    final showSocietyTotals = sessionAsync.value?.role.canVerifyTrees ?? false;
 
     return Scaffold(
       appBar: AppBar(
@@ -324,7 +354,9 @@ class HomeScreen extends ConsumerWidget {
             data: (count) => TextButton.icon(
               onPressed: () => _syncNow(context, ref),
               icon: Icon(
-                count > 0 ? Icons.cloud_upload_outlined : Icons.cloud_done_outlined,
+                count > 0
+                    ? Icons.cloud_upload_outlined
+                    : Icons.cloud_done_outlined,
                 color: Colors.white,
               ),
               label: Text(
@@ -356,8 +388,11 @@ class HomeScreen extends ConsumerWidget {
                       padding: const EdgeInsets.only(bottom: 8),
                       child: Row(
                         children: [
-                          const Icon(Icons.location_city,
-                              size: 18, color: AppTheme.forestPrimary),
+                          Icon(
+                            Icons.location_city,
+                            size: 18,
+                            color: AppTheme.accentOf(context),
+                          ),
                           const SizedBox(width: 6),
                           Expanded(
                             child: Text(
@@ -371,38 +406,83 @@ class HomeScreen extends ConsumerWidget {
               loading: () => const SizedBox.shrink(),
               error: (_, _) => const SizedBox.shrink(),
             ),
-            societyAsync.when(
-              data: (society) {
-                if (society == null) return const SizedBox.shrink();
-                return Column(
-                  children: [
-                    StockAndFluxSummaryCard(
-                      title: '${l10n.t('societyTotal')}: ${society.name}',
-                      subtitle: '${society.city}, ${society.country}',
-                      stockTonnes: society.stockCo2eTonnes,
-                      stockRange: society.stockRangeTonnes,
-                      annualCaptureTonnes: society.annualCaptureTonnes,
-                      hasModelledFlux: society.hasModelledFlux,
-                      houseCount: society.houseCount,
-                      treeCount: society.aliveTreeCount,
+            if (showSocietyTotals)
+              societyAsync.when(
+                data: (society) {
+                  if (society == null) return const SizedBox.shrink();
+                  return Column(
+                    children: [
+                      StockAndFluxSummaryCard(
+                        title: '${l10n.t('societyTotal')}: ${society.name}',
+                        subtitle: '${society.city}, ${society.country}',
+                        stockTonnes: society.stockCo2eTonnes,
+                        stockRange: society.stockRangeTonnes,
+                        annualCaptureTonnes: society.annualCaptureTonnes,
+                        hasModelledFlux: society.hasModelledFlux,
+                        houseCount: society.houseCount,
+                        treeCount: society.aliveTreeCount,
+                      ),
+                      EstimatedCreditCard(
+                        creditEstimate: society.creditEstimate,
+                      ),
+                    ],
+                  );
+                },
+                loading: () => const Center(child: CircularProgressIndicator()),
+                error: (err, _) => Text('Error loading society: $err'),
+              )
+            else
+              housesAsync.when(
+                data: (houses) {
+                  final totalStockKg = houses.fold<double>(
+                    0,
+                    (sum, h) => sum + h.stockCo2eKg,
+                  );
+                  final totalAnnualKg = houses.fold<double>(
+                    0,
+                    (sum, h) => sum + h.annualCaptureKg,
+                  );
+                  final totalTrees = houses.fold<int>(
+                    0,
+                    (sum, h) => sum + h.aliveTreeCount,
+                  );
+                  final minTonnes = houses.fold<double>(
+                    0,
+                    (sum, h) => sum + h.stockRangeTonnes.min,
+                  );
+                  final maxTonnes = houses.fold<double>(
+                    0,
+                    (sum, h) => sum + h.stockRangeTonnes.max,
+                  );
+                  return StockAndFluxSummaryCard(
+                    title: 'My Carbon — all my units',
+                    subtitle:
+                        'Only your data • ${houses.length} unit${houses.length == 1 ? '' : 's'}',
+                    stockTonnes: totalStockKg / 1000.0,
+                    stockRange: CarbonEstimateRange(
+                      value: totalStockKg / 1000.0,
+                      min: minTonnes,
+                      max: maxTonnes,
+                      uncertaintyPercent: 20,
                     ),
-                    EstimatedCreditCard(creditEstimate: society.creditEstimate),
-                  ],
-                );
-              },
-              loading: () => const Center(child: CircularProgressIndicator()),
-              error: (err, _) => Text('Error loading society: $err'),
-            ),
+                    annualCaptureTonnes: totalAnnualKg / 1000.0,
+                    hasModelledFlux: houses.any((h) => h.hasModelledFlux),
+                    houseCount: houses.length,
+                    treeCount: totalTrees,
+                  );
+                },
+                loading: () => const SizedBox.shrink(),
+                error: (_, _) => const SizedBox.shrink(),
+              ),
             const SizedBox(height: 12),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text(
                   l10n.t('myHouses'),
-                  style: Theme.of(context)
-                      .textTheme
-                      .titleMedium
-                      ?.copyWith(fontWeight: FontWeight.bold),
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
                 TextButton.icon(
                   onPressed: () => _showAddHouseDialog(context, ref),
@@ -419,10 +499,15 @@ class HomeScreen extends ConsumerWidget {
                       padding: const EdgeInsets.all(24),
                       child: Column(
                         children: [
-                          const Icon(Icons.home_work_outlined,
-                              size: 40, color: Colors.grey),
+                          const Icon(
+                            Icons.home_work_outlined,
+                            size: 40,
+                            color: Colors.grey,
+                          ),
                           const SizedBox(height: 8),
-                          const Text('No houses yet. Add your house to start recording trees.'),
+                          const Text(
+                            'No houses yet. Add your house to start recording trees.',
+                          ),
                           const SizedBox(height: 12),
                           ElevatedButton(
                             onPressed: () => _showAddHouseDialog(context, ref),
@@ -435,27 +520,36 @@ class HomeScreen extends ConsumerWidget {
                 }
 
                 final approvedUnits = houses
-                    .where((h) =>
-                        h.verificationStatus == HouseVerificationStatus.approved)
+                    .where(
+                      (h) =>
+                          h.verificationStatus ==
+                          HouseVerificationStatus.approved,
+                    )
                     .toList();
                 final pendingApps = houses
-                    .where((h) =>
-                        h.verificationStatus != HouseVerificationStatus.approved)
+                    .where(
+                      (h) =>
+                          h.verificationStatus !=
+                          HouseVerificationStatus.approved,
+                    )
                     .toList();
 
-                Widget buildUnitCard(HouseSummary h, {required bool isApproved}) {
+                Widget buildUnitCard(
+                  HouseSummary h, {
+                  required bool isApproved,
+                }) {
                   return Card(
                     child: ListTile(
                       leading: CircleAvatar(
                         backgroundColor: isApproved
-                            ? Colors.green.shade100
-                            : Colors.amber.shade100,
+                            ? AppTheme.softTint(context, Colors.green.shade100)
+                            : AppTheme.softTint(context, Colors.amber.shade100),
                         child: Icon(
                           h.type == UnitType.factory
                               ? Icons.factory_outlined
                               : Icons.home,
                           color: isApproved
-                              ? AppTheme.forestPrimary
+                              ? AppTheme.accentOf(context)
                               : AppTheme.warningAmber,
                         ),
                       ),
@@ -503,7 +597,8 @@ class HomeScreen extends ConsumerWidget {
                         ],
                       ),
                       isThreeLine: true,
-                      trailing: h.verificationStatus ==
+                      trailing:
+                          h.verificationStatus ==
                                   HouseVerificationStatus.rejected ||
                               h.verificationStatus ==
                                   HouseVerificationStatus.needsInfo
@@ -513,9 +608,11 @@ class HomeScreen extends ConsumerWidget {
                               child: const Text('Resubmit'),
                             )
                           : (isApproved
-                              ? const Icon(Icons.chevron_right)
-                              : const Icon(Icons.hourglass_top,
-                                  color: AppTheme.warningAmber)),
+                                ? const Icon(Icons.chevron_right)
+                                : const Icon(
+                                    Icons.hourglass_top,
+                                    color: AppTheme.warningAmber,
+                                  )),
                       onTap: isApproved
                           ? () => context.push('/house/${h.houseId}')
                           : null,
@@ -530,13 +627,14 @@ class HomeScreen extends ConsumerWidget {
                       Text(
                         'Unit Applications (${pendingApps.length} awaiting approval)',
                         style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                              fontWeight: FontWeight.bold,
-                              color: AppTheme.warningAmber,
-                            ),
+                          fontWeight: FontWeight.bold,
+                          color: AppTheme.warningAmber,
+                        ),
                       ),
                       const SizedBox(height: 6),
-                      ...pendingApps
-                          .map((h) => buildUnitCard(h, isApproved: false)),
+                      ...pendingApps.map(
+                        (h) => buildUnitCard(h, isApproved: false),
+                      ),
                       const SizedBox(height: 12),
                     ],
                     if (approvedUnits.isEmpty)
@@ -549,8 +647,9 @@ class HomeScreen extends ConsumerWidget {
                         ),
                       )
                     else
-                      ...approvedUnits
-                          .map((h) => buildUnitCard(h, isApproved: true)),
+                      ...approvedUnits.map(
+                        (h) => buildUnitCard(h, isApproved: true),
+                      ),
                   ],
                 );
               },

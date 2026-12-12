@@ -17,7 +17,7 @@ class EstimatedCreditsInfoScreen extends StatelessWidget {
         padding: const EdgeInsets.all(16),
         children: [
           Card(
-            color: Colors.amber.shade50,
+            color: AppTheme.softTint(context, Colors.amber.shade50),
             child: Padding(
               padding: const EdgeInsets.all(16),
               child: Row(
@@ -113,7 +113,7 @@ class _InfoSection extends StatelessWidget {
           children: [
             Row(
               children: [
-                Icon(icon, color: AppTheme.forestPrimary),
+                Icon(icon, color: AppTheme.accentOf(context)),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(

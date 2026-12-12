@@ -341,8 +341,56 @@ class _FootprintBox extends StatelessWidget {
   }
 }
 
-class _CarbonProjectsTab extends ConsumerWidget {
+class _CarbonProjectsTab extends ConsumerStatefulWidget {
   const _CarbonProjectsTab();
+
+  @override
+  ConsumerState<_CarbonProjectsTab> createState() =>
+      _CarbonProjectsTabState();
+}
+
+class _CarbonProjectsTabState extends ConsumerState<_CarbonProjectsTab> {
+  /// 'all' | 'verified' | 'under_verification' | 'listed' | 'in_progress' | 'rejected'
+  String _statusFilter = 'all';
+  String? _ownerFilter;
+  String? _societyFilter;
+
+  bool _matchesStatus(CarbonProject p, Set<String> listedProjectIds) {
+    final status = CarbonProjectStatus.fromDb(p.status);
+    final isListed = status == CarbonProjectStatus.listedForSale ||
+        listedProjectIds.contains(p.id);
+    switch (_statusFilter) {
+      case 'verified':
+        return !isListed &&
+            (p.isOfficiallyVerified ||
+                status == CarbonProjectStatus.verified ||
+                status == CarbonProjectStatus.creditsIssued ||
+                status == CarbonProjectStatus.completed);
+      case 'under_verification':
+        return status == CarbonProjectStatus.underVerification ||
+            status == CarbonProjectStatus.submittedForValidation ||
+            status == CarbonProjectStatus.validated;
+      case 'listed':
+        return isListed;
+      case 'in_progress':
+        return status == CarbonProjectStatus.draft ||
+            status == CarbonProjectStatus.underReview ||
+            status == CarbonProjectStatus.documentationRequired;
+      case 'rejected':
+        return status == CarbonProjectStatus.rejected;
+      default:
+        return true;
+    }
+  }
+
+  static const _statusFilters = [
+    ('all', 'All'),
+    ('verified', 'Verified'),
+    ('under_verification', 'Under Verification'),
+    ('listed', 'Listed for Sale'),
+    ('in_progress', 'In Preparation'),
+    ('rejected', 'Rejected'),
+  ];
 
   Future<void> _createProjectDialog(
       BuildContext context, WidgetRef ref) async {
@@ -561,9 +609,12 @@ class _CarbonProjectsTab extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final session = ref.watch(sessionProvider).value;
     final projectsAsync = ref.watch(carbonProjectsProvider);
+    final listingsAsync = ref.watch(marketplaceListingsProvider);
+    final usersAsync = ref.watch(allUsersProvider);
+    final societiesAsync = ref.watch(allSocietiesProvider);
     final canPropose = session?.role.canManageProjects ?? false;
     final canVerify = session?.role == UserRole.superAdmin ||
         session?.role == UserRole.societyAdmin;
@@ -595,17 +646,129 @@ class _CarbonProjectsTab extends ConsumerWidget {
         projectsAsync.when(
           loading: () => const Center(child: CircularProgressIndicator()),
           error: (e, _) => Text('Error: $e'),
-          data: (projects) {
-            if (projects.isEmpty) {
-              return const Card(
-                child: Padding(
-                  padding: EdgeInsets.all(16),
-                  child: Text('No carbon projects submitted yet.'),
-                ),
-              );
+          data: (allProjects) {
+            final listedIds = <String>{
+              for (final l in (listingsAsync.value ?? const []))
+                if (l.status == 'active') l.projectId,
+            };
+            final userNames = {
+              for (final u in (usersAsync.value ?? const [])) u.id: u.name,
+            };
+            final societyNames = {
+              for (final s in (societiesAsync.value ?? const []))
+                s.id: s.name,
+            };
+
+            var projects = allProjects
+                .where((p) => _matchesStatus(p, listedIds))
+                .toList();
+            if (_ownerFilter != null) {
+              projects =
+                  projects.where((p) => p.createdBy == _ownerFilter).toList();
             }
+            if (_societyFilter != null) {
+              projects = projects
+                  .where((p) => p.societyId == _societyFilter)
+                  .toList();
+            }
+
+            // Owners/societies actually present in this list.
+            final ownerIds = allProjects.map((p) => p.createdBy).toSet();
+            final societyIds = allProjects.map((p) => p.societyId).toSet();
+
             return Column(
-              children: projects.map((p) {
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          children: [
+                            for (final (key, label) in _statusFilters)
+                              ChoiceChip(
+                                label: Text(label),
+                                selected: _statusFilter == key,
+                                visualDensity: VisualDensity.compact,
+                                onSelected: (_) =>
+                                    setState(() => _statusFilter = key),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 12,
+                          runSpacing: 8,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            if (ownerIds.length > 1)
+                              DropdownButton<String?>(
+                                value: _ownerFilter,
+                                hint: const Text('All owners'),
+                                underline: const SizedBox.shrink(),
+                                items: [
+                                  const DropdownMenuItem<String?>(
+                                    value: null,
+                                    child: Text('All owners'),
+                                  ),
+                                  for (final id in ownerIds)
+                                    DropdownMenuItem<String?>(
+                                      value: id,
+                                      child: Text(
+                                        userNames[id] ?? 'Unknown user',
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                ],
+                                onChanged: (v) =>
+                                    setState(() => _ownerFilter = v),
+                              ),
+                            if (societyIds.length > 1)
+                              DropdownButton<String?>(
+                                value: _societyFilter,
+                                hint: const Text('All societies'),
+                                underline: const SizedBox.shrink(),
+                                items: [
+                                  const DropdownMenuItem<String?>(
+                                    value: null,
+                                    child: Text('All societies'),
+                                  ),
+                                  for (final id in societyIds)
+                                    DropdownMenuItem<String?>(
+                                      value: id,
+                                      child: Text(
+                                        societyNames[id] ?? 'Unknown society',
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                ],
+                                onChanged: (v) =>
+                                    setState(() => _societyFilter = v),
+                              ),
+                            Text(
+                              'Showing ${projects.length} of ${allProjects.length}',
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                if (projects.isEmpty)
+                  const Card(
+                    child: Padding(
+                      padding: EdgeInsets.all(16),
+                      child: Text('No projects match the selected filters.'),
+                    ),
+                  )
+                else
+                  ...projects.map((p) {
                 final status = CarbonProjectStatus.fromDb(p.status);
                 return Card(
                   child: Padding(
@@ -658,6 +821,10 @@ class _CarbonProjectsTab extends ConsumerWidget {
                           'Estimated Potential: ${p.estimatedTonnes.toStringAsFixed(1)} tCO₂e • '
                           'Officially Issued Available: ${p.availableCredits.toStringAsFixed(1)} tCO₂e',
                         ),
+                        Text(
+                          'Owner: ${userNames[p.createdBy] ?? '—'} • Society: ${societyNames[p.societyId] ?? '—'}',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
                         if (canVerify) ...[
                           const SizedBox(height: 8),
                           Wrap(
@@ -703,7 +870,8 @@ class _CarbonProjectsTab extends ConsumerWidget {
                     ),
                   ),
                 );
-              }).toList(),
+              }),
+              ],
             );
           },
         ),

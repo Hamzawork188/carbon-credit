@@ -17,12 +17,17 @@ class SyncReport {
     required this.pushedCount,
     required this.pulledCount,
     required this.isOnline,
+    this.failedCount = 0,
     this.message,
   });
 
   final int pushedCount;
   final int pulledCount;
   final bool isOnline;
+
+  /// Rows that could not be written to the cloud (RLS rejection, network,
+  /// duplicate key, ...). They stay dirty locally and are retried next sync.
+  final int failedCount;
   final String? message;
 }
 
@@ -32,10 +37,7 @@ class SyncReport {
 /// app renders, followed by one batched local transaction. Login only blocks on
 /// the signed-in profile; the rest runs after the first frame.
 class SupabaseSyncService {
-  SupabaseSyncService({
-    required this.db,
-    this.client,
-  });
+  SupabaseSyncService({required this.db, this.client});
 
   final AppDatabase db;
   final SupabaseClient? client;
@@ -51,8 +53,14 @@ class SupabaseSyncService {
     count += await _countDirty(db.trees, (t) => t.synced.equals(false));
     count += await _countDirty(db.measurements, (t) => t.synced.equals(false));
     count += await _countDirty(db.treeRequests, (t) => t.synced.equals(false));
-    count += await _countDirty(db.emissionRecords, (t) => t.synced.equals(false));
-    count += await _countDirty(db.carbonProjects, (t) => t.synced.equals(false));
+    count += await _countDirty(
+      db.emissionRecords,
+      (t) => t.synced.equals(false),
+    );
+    count += await _countDirty(
+      db.carbonProjects,
+      (t) => t.synced.equals(false),
+    );
     count += await _countDirty(db.notifications, (t) => t.synced.equals(false));
     return count;
   }
@@ -68,7 +76,10 @@ class SupabaseSyncService {
   Future<void> deleteUserRemote(String targetUserId) async {
     if (client == null) return;
     try {
-      await client!.rpc('admin_delete_user', params: {'p_target_user_id': targetUserId});
+      await client!.rpc(
+        'admin_delete_user',
+        params: {'p_target_user_id': targetUserId},
+      );
     } catch (e) {
       debugPrint('Remote deletion failed: $e');
       throw StateError('Could not delete account from cloud: $e');
@@ -85,18 +96,22 @@ class SupabaseSyncService {
       try {
         userRow = await supabase
             .from('users')
-            .select('id,name,username,email,phone,role,society_id,pool_id,status,'
-                'email_verified,organization_name,buyer_type,country,address,'
-                'contact_person,buyer_verified,created_at,updated_at')
+            .select(
+              'id,name,username,email,phone,role,society_id,pool_id,status,'
+              'email_verified,organization_name,business_type,buyer_type,country,address,'
+              'contact_person,buyer_verified,registration_completed,created_at,updated_at',
+            )
             .eq('id', authUserId)
             .maybeSingle();
       } catch (_) {
-        // Fallback when pool.sql migration has not been applied yet on remote.
+        // Fallback for a remote project without the pool/commercial migrations.
         userRow = await supabase
             .from('users')
-            .select('id,name,username,email,phone,role,society_id,status,'
-                'email_verified,organization_name,buyer_type,country,address,'
-                'contact_person,buyer_verified,created_at,updated_at')
+            .select(
+              'id,name,username,email,phone,role,society_id,status,'
+              'email_verified,organization_name,buyer_type,country,address,'
+              'contact_person,buyer_verified,registration_completed,created_at,updated_at',
+            )
             .eq('id', authUserId)
             .maybeSingle();
       }
@@ -108,18 +123,24 @@ class SupabaseSyncService {
         try {
           socRow = await supabase
               .from('societies')
-              .select('id,pool_id,name,city,country,invite_code,status,created_at,updated_at')
+              .select(
+                'id,pool_id,name,city,country,invite_code,status,created_at,updated_at',
+              )
               .eq('id', societyId)
               .maybeSingle();
         } catch (_) {
           socRow = await supabase
               .from('societies')
-              .select('id,name,city,country,invite_code,status,created_at,updated_at')
+              .select(
+                'id,name,city,country,invite_code,status,created_at,updated_at',
+              )
               .eq('id', societyId)
               .maybeSingle();
         }
         if (socRow != null) {
-          await db.into(db.societies).insertOnConflictUpdate(_societyCompanion(socRow));
+          await db
+              .into(db.societies)
+              .insertOnConflictUpdate(_societyCompanion(socRow));
         }
       }
 
@@ -132,12 +153,16 @@ class SupabaseSyncService {
               .eq('id', poolId)
               .maybeSingle();
           if (poolRow != null) {
-            await db.into(db.pools).insertOnConflictUpdate(
+            await db
+                .into(db.pools)
+                .insertOnConflictUpdate(
                   PoolsCompanion.insert(
                     id: poolRow['id'] as String,
                     name: (poolRow['name'] as String?) ?? '',
                     region: Value((poolRow['region'] as String?) ?? ''),
-                    country: Value((poolRow['country'] as String?) ?? 'Pakistan'),
+                    country: Value(
+                      (poolRow['country'] as String?) ?? 'Pakistan',
+                    ),
                     createdAt: _date(poolRow['created_at']),
                     updatedAt: _date(poolRow['updated_at']),
                     synced: const Value(true),
@@ -147,29 +172,48 @@ class SupabaseSyncService {
         } catch (_) {}
       }
 
-      await db.into(db.users).insertOnConflictUpdate(
-        UsersCompanion.insert(
-          id: userRow['id'] as String,
-          name: (userRow['name'] as String?) ?? '',
-          username: Value((userRow['username'] as String?) ?? ''),
-          emailOrPhone: (userRow['email'] as String?) ?? (userRow['phone'] as String?) ?? '',
-          phone: Value((userRow['phone'] as String?) ?? ''),
-          role: Value(_userRoleStr(userRow['role'])),
-          societyId: Value(societyId),
-          poolId: Value(poolId),
-          status: Value((userRow['status'] as String?) ?? 'active'),
-          emailVerified: Value((userRow['email_verified'] as bool?) ?? false),
-          organizationName: Value((userRow['organization_name'] as String?) ?? ''),
-          buyerType: Value((userRow['buyer_type'] as String?) ?? 'individual'),
-          country: Value((userRow['country'] as String?) ?? 'Pakistan'),
-          address: Value((userRow['address'] as String?) ?? ''),
-          contactPerson: Value((userRow['contact_person'] as String?) ?? ''),
-          buyerVerified: Value((userRow['buyer_verified'] as bool?) ?? false),
-          createdAt: _date(userRow['created_at']),
-          updatedAt: _date(userRow['updated_at']),
-          synced: const Value(true),
-        ),
-      );
+      await db
+          .into(db.users)
+          .insertOnConflictUpdate(
+            UsersCompanion.insert(
+              id: userRow['id'] as String,
+              name: (userRow['name'] as String?) ?? '',
+              username: Value((userRow['username'] as String?) ?? ''),
+              emailOrPhone:
+                  (userRow['email'] as String?) ??
+                  (userRow['phone'] as String?) ??
+                  '',
+              phone: Value((userRow['phone'] as String?) ?? ''),
+              role: Value(_userRoleStr(userRow['role'])),
+              societyId: Value(societyId),
+              poolId: Value(poolId),
+              status: Value((userRow['status'] as String?) ?? 'active'),
+              emailVerified: Value(
+                (userRow['email_verified'] as bool?) ?? false,
+              ),
+              organizationName: Value(
+                (userRow['organization_name'] as String?) ?? '',
+              ),
+              businessType: Value((userRow['business_type'] as String?) ?? ''),
+              buyerType: Value(
+                (userRow['buyer_type'] as String?) ?? 'individual',
+              ),
+              country: Value((userRow['country'] as String?) ?? 'Pakistan'),
+              address: Value((userRow['address'] as String?) ?? ''),
+              contactPerson: Value(
+                (userRow['contact_person'] as String?) ?? '',
+              ),
+              buyerVerified: Value(
+                (userRow['buyer_verified'] as bool?) ?? false,
+              ),
+              registrationCompleted: Value(
+                (userRow['registration_completed'] as bool?) ?? true,
+              ),
+              createdAt: _date(userRow['created_at']),
+              updatedAt: _date(userRow['updated_at']),
+              synced: const Value(true),
+            ),
+          );
     } catch (e) {
       debugPrint('pullUserProfileAndSociety failed: $e');
     }
@@ -218,7 +262,8 @@ class SupabaseSyncService {
     try {
       rows = await _fetchRows(
         table: 'societies',
-        columns: 'id,pool_id,name,city,country,invite_code,status,created_at,updated_at',
+        columns:
+            'id,pool_id,name,city,country,invite_code,status,deleted_at,created_at,updated_at',
         throwOnError: true,
       );
     } catch (_) {
@@ -227,13 +272,20 @@ class SupabaseSyncService {
       // this fallback never ran and every society disappeared for Super Admin.
       rows = await _fetchRows(
         table: 'societies',
-        columns: 'id,name,city,country,invite_code,status,created_at,updated_at',
+        columns:
+            'id,name,city,country,invite_code,status,deleted_at,created_at,updated_at',
         throwOnError: true,
       );
     }
     if (rows.isNotEmpty) {
       final companions = rows.map(_societyCompanion).toList();
-      await db.batch((b) => b.insertAll(db.societies, companions, mode: InsertMode.insertOrReplace));
+      await db.batch(
+        (b) => b.insertAll(
+          db.societies,
+          companions,
+          mode: InsertMode.insertOrReplace,
+        ),
+      );
     }
     return db.select(db.societies).get();
   }
@@ -247,6 +299,7 @@ class SupabaseSyncService {
       country: Value((row['country'] as String?) ?? 'Pakistan'),
       inviteCode: (row['invite_code'] as String?) ?? '',
       status: Value((row['status'] as String?) ?? 'approved'),
+      deletedAt: Value(_dateOrNull(row['deleted_at'])),
       createdAt: _date(row['created_at']),
       updatedAt: _date(row['updated_at']),
       synced: const Value(true),
@@ -259,10 +312,16 @@ class SupabaseSyncService {
   /// single batched local transaction.
   Future<SyncReport> syncAll({String? societyId}) async {
     if (client == null || client!.auth.currentUser == null) {
-      return const SyncReport(pushedCount: 0, pulledCount: 0, isOnline: false, message: 'Offline mode');
+      return const SyncReport(
+        pushedCount: 0,
+        pulledCount: 0,
+        isOnline: false,
+        message: 'Offline mode',
+      );
     }
 
-    final pushed = await _pushDirtyRows();
+    final push = await _pushDirtyRows();
+    final pushed = push.pushed;
 
     final futures = <Future<int>>[
       _pullPools(),
@@ -275,8 +334,11 @@ class SupabaseSyncService {
 
     if (societyId != null) {
       futures.add(_pullHouses(societyId));
+      futures.add(_pullHouseMembers(societyId));
       futures.add(_pullTrees(societyId));
       futures.add(_pullTreeRequests(societyId));
+      futures.add(_pullAdoptions(societyId));
+      futures.add(_pullCareLogs(societyId));
     }
 
     final results = await Future.wait(futures);
@@ -286,18 +348,29 @@ class SupabaseSyncService {
       pulled += await _pullMeasurementsForSociety(societyId);
     }
 
-    return SyncReport(pushedCount: pushed, pulledCount: pulled, isOnline: true);
+    return SyncReport(
+      pushedCount: pushed,
+      pulledCount: pulled,
+      isOnline: true,
+      failedCount: push.failed,
+      message: push.failed > 0
+          ? '${push.failed} change(s) could not be saved to the cloud. They will be retried on the next sync.'
+          : null,
+    );
   }
 
-  Future<int> _pushDirtyRows() async {
+  Future<({int pushed, int failed})> _pushDirtyRows() async {
     final supabase = client;
-    if (supabase == null || supabase.auth.currentUser == null) return 0;
+    if (supabase == null || supabase.auth.currentUser == null) {
+      return (pushed: 0, failed: 0);
+    }
     var pushed = 0;
+    var failed = 0;
 
     // 0. Push pools and society pool assignments
-    final dirtyPools = await (db.select(db.pools)
-          ..where((p) => p.synced.equals(false)))
-        .get();
+    final dirtyPools = await (db.select(
+      db.pools,
+    )..where((p) => p.synced.equals(false))).get();
     for (final p in dirtyPools) {
       if (!_uuidPattern.hasMatch(p.id)) continue;
       try {
@@ -309,17 +382,19 @@ class SupabaseSyncService {
           'created_at': p.createdAt.toIso8601String(),
           'updated_at': p.updatedAt.toIso8601String(),
         });
-        await (db.update(db.pools)..where((row) => row.id.equals(p.id)))
-            .write(const PoolsCompanion(synced: Value(true)));
+        await (db.update(db.pools)..where((row) => row.id.equals(p.id))).write(
+          const PoolsCompanion(synced: Value(true)),
+        );
         pushed++;
       } catch (e) {
         debugPrint('[sync] push pool ${p.id} failed: $e');
+        failed++;
       }
     }
 
-    final dirtySocieties = await (db.select(db.societies)
-          ..where((s) => s.synced.equals(false)))
-        .get();
+    final dirtySocieties = await (db.select(
+      db.societies,
+    )..where((s) => s.synced.equals(false))).get();
     for (final s in dirtySocieties) {
       if (!_uuidPattern.hasMatch(s.id)) continue;
       try {
@@ -339,13 +414,14 @@ class SupabaseSyncService {
         pushed++;
       } catch (e) {
         debugPrint('[sync] push society ${s.id} failed: $e');
+        failed++;
       }
     }
 
     // 1. Push houses (new resident applications & admin verification decisions)
-    final dirtyHouses = await (db.select(db.houses)
-          ..where((h) => h.synced.equals(false)))
-        .get();
+    final dirtyHouses = await (db.select(
+      db.houses,
+    )..where((h) => h.synced.equals(false))).get();
     for (final h in dirtyHouses) {
       if (!_uuidPattern.hasMatch(h.id)) continue;
       try {
@@ -372,13 +448,45 @@ class SupabaseSyncService {
         pushed++;
       } catch (e) {
         debugPrint('[sync] push house ${h.id} failed: $e');
+        failed++;
+      }
+    }
+
+    // 1b. Push house memberships so a resident's own house stays visible on
+    //     every device after the server RPC/permission checks.
+    final dirtyMembers = await (db.select(
+      db.houseMembers,
+    )..where((m) => m.synced.equals(false))).get();
+    for (final m in dirtyMembers) {
+      if (!_uuidPattern.hasMatch(m.houseId) ||
+          !_uuidPattern.hasMatch(m.userId)) {
+        continue;
+      }
+      try {
+        await supabase.from('house_members').upsert({
+          'house_id': m.houseId,
+          'user_id': m.userId,
+          'created_at': m.createdAt.toIso8601String(),
+          'updated_at': m.updatedAt.toIso8601String(),
+        });
+        await (db.update(db.houseMembers)..where(
+              (row) =>
+                  row.houseId.equals(m.houseId) & row.userId.equals(m.userId),
+            ))
+            .write(const HouseMembersCompanion(synced: Value(true)));
+        pushed++;
+      } catch (e) {
+        debugPrint(
+          '[sync] push house_member ${m.houseId}/${m.userId} failed: $e',
+        );
+        failed++;
       }
     }
 
     // 2. Push trees (staff/admin verified trees)
-    final dirtyTrees = await (db.select(db.trees)
-          ..where((t) => t.synced.equals(false)))
-        .get();
+    final dirtyTrees = await (db.select(
+      db.trees,
+    )..where((t) => t.synced.equals(false))).get();
     for (final t in dirtyTrees) {
       if (!_uuidPattern.hasMatch(t.id)) continue;
       try {
@@ -412,13 +520,14 @@ class SupabaseSyncService {
         pushed++;
       } catch (e) {
         debugPrint('[sync] push tree ${t.id} failed: $e');
+        failed++;
       }
     }
 
     // 3. Push tree requests (resident submissions & officer reviews)
-    final dirtyRequests = await (db.select(db.treeRequests)
-          ..where((r) => r.synced.equals(false)))
-        .get();
+    final dirtyRequests = await (db.select(
+      db.treeRequests,
+    )..where((r) => r.synced.equals(false))).get();
     for (final r in dirtyRequests) {
       if (!_uuidPattern.hasMatch(r.id)) continue;
       try {
@@ -435,8 +544,9 @@ class SupabaseSyncService {
           'estimated_circumference_cm': r.estimatedCircumferenceCm > 0
               ? r.estimatedCircumferenceCm
               : 1.0,
-          'estimated_height_m':
-              r.estimatedHeightM > 0 ? r.estimatedHeightM : 1.0,
+          'estimated_height_m': r.estimatedHeightM > 0
+              ? r.estimatedHeightM
+              : 1.0,
           'lat': r.lat,
           'lng': r.lng,
           'photo_url': r.photoUrl,
@@ -454,13 +564,14 @@ class SupabaseSyncService {
         pushed++;
       } catch (e) {
         debugPrint('[sync] push tree_request ${r.id} failed: $e');
+        failed++;
       }
     }
 
     // 4. Push measurements
-    final dirtyMeasurements = await (db.select(db.measurements)
-          ..where((m) => m.synced.equals(false)))
-        .get();
+    final dirtyMeasurements = await (db.select(
+      db.measurements,
+    )..where((m) => m.synced.equals(false))).get();
     for (final m in dirtyMeasurements) {
       if (!_uuidPattern.hasMatch(m.id)) continue;
       try {
@@ -494,15 +605,16 @@ class SupabaseSyncService {
         pushed++;
       } catch (e) {
         debugPrint('[sync] push measurement ${m.id} failed: $e');
+        failed++;
       }
     }
 
     // 5. Push notification read-state updates
     final uid = supabase.auth.currentUser?.id;
     if (uid != null) {
-      final dirtyNotifs = await (db.select(db.notifications)
-            ..where((n) => n.synced.equals(false) & n.userId.equals(uid)))
-          .get();
+      final dirtyNotifs = await (db.select(
+        db.notifications,
+      )..where((n) => n.synced.equals(false) & n.userId.equals(uid))).get();
       for (final n in dirtyNotifs) {
         if (!_uuidPattern.hasMatch(n.id)) continue;
         try {
@@ -511,16 +623,18 @@ class SupabaseSyncService {
               .update({'is_read': n.isRead})
               .eq('id', n.id)
               .eq('user_id', uid);
-          await (db.update(db.notifications)..where((row) => row.id.equals(n.id)))
+          await (db.update(db.notifications)
+                ..where((row) => row.id.equals(n.id)))
               .write(const NotificationsCompanion(synced: Value(true)));
           pushed++;
         } catch (e) {
           debugPrint('[sync] push notification ${n.id} failed: $e');
+          failed++;
         }
       }
     }
 
-    return pushed;
+    return (pushed: pushed, failed: failed);
   }
 
   Future<int> _pullPools() async {
@@ -541,21 +655,40 @@ class SupabaseSyncService {
           synced: const Value(true),
         ),
     ];
-    await db.batch((b) => b.insertAll(db.pools, companions, mode: InsertMode.insertOrReplace));
+    await db.batch(
+      (b) =>
+          b.insertAll(db.pools, companions, mode: InsertMode.insertOrReplace),
+    );
     return companions.length;
   }
 
   Future<int> _pullSocietiesCount() async => (await pullSocieties()).length;
 
   Future<int> _pullUsers({String? societyId}) async {
-    final rows = await _fetchRows(
-      table: 'users',
-      columns: 'id,name,username,email,phone,role,society_id,status,'
-          'email_verified,organization_name,buyer_type,country,address,'
-          'contact_person,buyer_verified,created_at,updated_at',
-      filterColumn: 'society_id',
-      filterValue: societyId,
-    );
+    List<Map<String, dynamic>> rows;
+    try {
+      rows = await _fetchRows(
+        table: 'users',
+        columns:
+            'id,name,username,email,phone,role,society_id,status,'
+            'email_verified,organization_name,business_type,buyer_type,country,address,'
+            'contact_person,buyer_verified,registration_completed,created_at,updated_at',
+        filterColumn: 'society_id',
+        filterValue: societyId,
+        throwOnError: true,
+      );
+    } catch (_) {
+      // Fallback before the commercial-role migration is applied remotely.
+      rows = await _fetchRows(
+        table: 'users',
+        columns:
+            'id,name,username,email,phone,role,society_id,status,'
+            'email_verified,organization_name,buyer_type,country,address,'
+            'contact_person,buyer_verified,registration_completed,created_at,updated_at',
+        filterColumn: 'society_id',
+        filterValue: societyId,
+      );
+    }
     if (rows.isEmpty) return 0;
     final companions = [
       for (final row in rows)
@@ -563,33 +696,42 @@ class SupabaseSyncService {
           id: row['id'] as String,
           name: (row['name'] as String?) ?? '',
           username: Value((row['username'] as String?) ?? ''),
-          emailOrPhone: (row['email'] as String?) ?? (row['phone'] as String?) ?? '',
+          emailOrPhone:
+              (row['email'] as String?) ?? (row['phone'] as String?) ?? '',
           phone: Value((row['phone'] as String?) ?? ''),
           role: Value(_userRoleStr(row['role'])),
           societyId: Value(row['society_id'] as String?),
           status: Value((row['status'] as String?) ?? 'active'),
           emailVerified: Value((row['email_verified'] as bool?) ?? false),
           organizationName: Value((row['organization_name'] as String?) ?? ''),
+          businessType: Value((row['business_type'] as String?) ?? ''),
           buyerType: Value((row['buyer_type'] as String?) ?? 'individual'),
           country: Value((row['country'] as String?) ?? 'Pakistan'),
           address: Value((row['address'] as String?) ?? ''),
           contactPerson: Value((row['contact_person'] as String?) ?? ''),
           buyerVerified: Value((row['buyer_verified'] as bool?) ?? false),
+          registrationCompleted: Value(
+            (row['registration_completed'] as bool?) ?? true,
+          ),
           createdAt: _date(row['created_at']),
           updatedAt: _date(row['updated_at']),
           synced: const Value(true),
         ),
     ];
-    await db.batch((b) => b.insertAll(db.users, companions, mode: InsertMode.insertOrReplace));
+    await db.batch(
+      (b) =>
+          b.insertAll(db.users, companions, mode: InsertMode.insertOrReplace),
+    );
     return companions.length;
   }
 
   Future<int> _pullHouses(String societyId) async {
     final rows = await _fetchRows(
       table: 'houses',
-      columns: 'id,society_id,house_no,block,street_no,property_address,owner_name,type,'
+      columns:
+          'id,society_id,house_no,block,street_no,property_address,owner_name,type,'
           'ownership_status,verification_status,rejection_reason,'
-          'testing_identity_skipped,created_by,created_at,updated_at',
+          'testing_identity_skipped,created_by,deleted_at,created_at,updated_at',
       filterColumn: 'society_id',
       filterValue: societyId,
     );
@@ -605,24 +747,157 @@ class SupabaseSyncService {
           propertyAddress: Value((row['property_address'] as String?) ?? ''),
           ownerName: (row['owner_name'] as String?) ?? '',
           type: Value((row['type'] as String?) ?? 'home'),
-          ownershipStatus: Value((row['ownership_status'] as String?) ?? 'owner'),
-          verificationStatus: Value((row['verification_status'] as String?) ?? 'pending_verification'),
+          ownershipStatus: Value(
+            (row['ownership_status'] as String?) ?? 'owner',
+          ),
+          verificationStatus: Value(
+            (row['verification_status'] as String?) ?? 'pending_verification',
+          ),
           rejectionReason: Value(row['rejection_reason'] as String?),
-          testingIdentitySkipped: Value((row['testing_identity_skipped'] as bool?) ?? false),
+          testingIdentitySkipped: Value(
+            (row['testing_identity_skipped'] as bool?) ?? false,
+          ),
           createdBy: Value(row['created_by'] as String?),
+          deletedAt: Value(_dateOrNull(row['deleted_at'])),
           createdAt: _date(row['created_at']),
           updatedAt: _date(row['updated_at']),
           synced: const Value(true),
         ),
     ];
-    await db.batch((b) => b.insertAll(db.houses, companions, mode: InsertMode.insertOrReplace));
+    await db.batch(
+      (b) =>
+          b.insertAll(db.houses, companions, mode: InsertMode.insertOrReplace),
+    );
     return companions.length;
+  }
+
+  Future<int> _pullHouseMembers(String societyId) async {
+    final localHouses = await (db.select(
+      db.houses,
+    )..where((h) => h.societyId.equals(societyId))).get();
+    final houseIds = localHouses.map((h) => h.id).toList();
+    if (houseIds.isEmpty) return 0;
+
+    final rows = await _fetchRows(
+      table: 'house_members',
+      columns: 'house_id,user_id,created_at,updated_at',
+      inColumn: 'house_id',
+      inValues: houseIds,
+    );
+    if (rows.isEmpty) return 0;
+    final companions = [
+      for (final row in rows)
+        HouseMembersCompanion.insert(
+          houseId: row['house_id'] as String,
+          userId: row['user_id'] as String,
+          createdAt: _date(row['created_at']),
+          updatedAt: _date(row['updated_at']),
+          synced: const Value(true),
+        ),
+    ];
+    await db.batch(
+      (b) => b.insertAll(
+        db.houseMembers,
+        companions,
+        mode: InsertMode.insertOrReplace,
+      ),
+    );
+    return companions.length;
+  }
+
+  Future<int> _pullAdoptions(String societyId) async {
+    final rows = await _fetchRows(
+      table: 'tree_adoptions',
+      columns:
+          'id,campaign_id,tree_id,society_id,user_id,notes,status,approved_by,'
+          'approved_at,rejection_reason,care_start_date,next_care_due,'
+          'last_care_at,adopted_at,updated_at',
+      filterColumn: 'society_id',
+      filterValue: societyId,
+    );
+    if (rows.isEmpty) return 0;
+    final companions = [for (final row in rows) _adoptionCompanion(row)];
+    await db.batch(
+      (b) => b.insertAll(
+        db.treeAdoptions,
+        companions,
+        mode: InsertMode.insertOrReplace,
+      ),
+    );
+    return companions.length;
+  }
+
+  TreeAdoptionsCompanion _adoptionCompanion(Map<String, dynamic> row) {
+    return TreeAdoptionsCompanion.insert(
+      id: row['id'] as String,
+      campaignId: Value(row['campaign_id'] as String?),
+      treeId: row['tree_id'] as String,
+      societyId: row['society_id'] as String,
+      userId: row['user_id'] as String,
+      notes: Value((row['notes'] as String?) ?? ''),
+      status: Value((row['status'] as String?) ?? 'pending'),
+      approvedBy: Value(row['approved_by'] as String?),
+      approvedAt: Value(_dateOrNull(row['approved_at'])),
+      rejectionReason: Value(row['rejection_reason'] as String?),
+      careStartDate: Value(_dateOrNull(row['care_start_date'])),
+      nextCareDue: Value(_dateOrNull(row['next_care_due'])),
+      lastCareAt: Value(_dateOrNull(row['last_care_at'])),
+      adoptedAt: _date(row['adopted_at']),
+      updatedAt: Value(_dateOrNull(row['updated_at'])),
+      synced: const Value(true),
+    );
+  }
+
+  Future<int> _pullCareLogs(String societyId) async {
+    final localAdoptions = await (db.select(
+      db.treeAdoptions,
+    )..where((a) => a.societyId.equals(societyId))).get();
+    final adoptionIds = localAdoptions.map((a) => a.id).toList();
+    if (adoptionIds.isEmpty) return 0;
+
+    final rows = await _fetchRows(
+      table: 'tree_care_logs',
+      columns:
+          'id,adoption_id,tree_id,performed_by,care_type,notes,photo_url,'
+          'performed_at,status,verified_by,verified_at,created_at',
+      inColumn: 'adoption_id',
+      inValues: adoptionIds,
+    );
+    if (rows.isEmpty) return 0;
+    final companions = [for (final row in rows) _careLogCompanion(row)];
+    await db.batch(
+      (b) => b.insertAll(
+        db.treeCareLogs,
+        companions,
+        mode: InsertMode.insertOrReplace,
+      ),
+    );
+    return companions.length;
+  }
+
+  TreeCareLogsCompanion _careLogCompanion(Map<String, dynamic> row) {
+    return TreeCareLogsCompanion.insert(
+      id: row['id'] as String,
+      adoptionId: row['adoption_id'] as String,
+      treeId: row['tree_id'] as String,
+      performedBy: row['performed_by'] as String,
+      careType: Value((row['care_type'] as String?) ?? 'watering'),
+      notes: Value((row['notes'] as String?) ?? ''),
+      photoUrl: Value(row['photo_url'] as String?),
+      performedAt: _date(row['performed_at']),
+      status: Value((row['status'] as String?) ?? 'logged'),
+      verifiedBy: Value(row['verified_by'] as String?),
+      verifiedAt: Value(_dateOrNull(row['verified_at'])),
+      createdAt: _date(row['created_at']),
+      synced: const Value(true),
+    );
   }
 
   Future<int> _pullTrees(String societyId) async {
     final rows = await _fetchRows(
       table: 'trees',
-      columns: 'id,society_id,house_id,area_id,species_id,label,ownership_type,'
+      columns:
+          'id,society_id,house_id,area_id,species_id,label,ownership_type,'
           'planted_year,estimated_age_years,lat,lng,photo_url,notes,status,'
           'health_status,verification_status,verified_by,is_unsupported_form,'
           'is_demo_data,deleted_at,created_by,created_at,updated_at',
@@ -639,7 +914,9 @@ class SupabaseSyncService {
           areaId: Value(row['area_id'] as String?),
           speciesId: (row['species_id'] as String?) ?? 'neem',
           label: (row['label'] as String?) ?? '',
-          ownershipType: Value((row['ownership_type'] as String?) ?? 'private_resident'),
+          ownershipType: Value(
+            (row['ownership_type'] as String?) ?? 'private_resident',
+          ),
           plantedYear: Value(_intOrNull(row['planted_year'])),
           estimatedAgeYears: Value(_intOrNull(row['estimated_age_years'])),
           lat: Value(_dblOrNull(row['lat'])),
@@ -648,9 +925,13 @@ class SupabaseSyncService {
           notes: Value((row['notes'] as String?) ?? ''),
           status: Value((row['status'] as String?) ?? 'alive'),
           healthStatus: Value((row['health_status'] as String?) ?? 'healthy'),
-          verificationStatus: Value((row['verification_status'] as String?) ?? 'pending'),
+          verificationStatus: Value(
+            (row['verification_status'] as String?) ?? 'pending',
+          ),
           verifiedBy: Value(row['verified_by'] as String?),
-          isUnsupportedForm: Value((row['is_unsupported_form'] as bool?) ?? false),
+          isUnsupportedForm: Value(
+            (row['is_unsupported_form'] as bool?) ?? false,
+          ),
           isDemoData: Value((row['is_demo_data'] as bool?) ?? false),
           deletedAt: Value(_dateOrNull(row['deleted_at'])),
           createdBy: (row['created_by'] as String?) ?? '',
@@ -659,14 +940,18 @@ class SupabaseSyncService {
           synced: const Value(true),
         ),
     ];
-    await db.batch((b) => b.insertAll(db.trees, companions, mode: InsertMode.insertOrReplace));
+    await db.batch(
+      (b) =>
+          b.insertAll(db.trees, companions, mode: InsertMode.insertOrReplace),
+    );
     return companions.length;
   }
 
   Future<int> _pullTreeRequests(String societyId) async {
     final rows = await _fetchRows(
       table: 'tree_requests',
-      columns: 'id,society_id,house_id,area_id,requested_by,species_id,label,'
+      columns:
+          'id,society_id,house_id,area_id,requested_by,species_id,label,'
           'ownership_type,estimated_circumference_cm,estimated_height_m,notes,'
           'status,officer_notes,reviewed_by,approved_tree_id,created_at,updated_at',
       filterColumn: 'society_id',
@@ -683,7 +968,9 @@ class SupabaseSyncService {
           requestedBy: (row['requested_by'] as String?) ?? '',
           speciesId: (row['species_id'] as String?) ?? 'neem',
           label: (row['label'] as String?) ?? '',
-          ownershipType: Value((row['ownership_type'] as String?) ?? 'private_resident'),
+          ownershipType: Value(
+            (row['ownership_type'] as String?) ?? 'private_resident',
+          ),
           estimatedCircumferenceCm: _dbl(row['estimated_circumference_cm']),
           estimatedHeightM: _dbl(row['estimated_height_m']),
           notes: Value((row['notes'] as String?) ?? ''),
@@ -696,17 +983,26 @@ class SupabaseSyncService {
           synced: const Value(true),
         ),
     ];
-    await db.batch((b) => b.insertAll(db.treeRequests, companions, mode: InsertMode.insertOrReplace));
+    await db.batch(
+      (b) => b.insertAll(
+        db.treeRequests,
+        companions,
+        mode: InsertMode.insertOrReplace,
+      ),
+    );
     return companions.length;
   }
 
   Future<int> _pullMeasurementsForSociety(String societyId) async {
-    final treeRows = await (db.select(db.trees)..where((t) => t.societyId.equals(societyId))).get();
+    final treeRows = await (db.select(
+      db.trees,
+    )..where((t) => t.societyId.equals(societyId))).get();
     final ids = treeRows.map((row) => row.id).toList();
     if (ids.isEmpty) return 0;
     final rows = await _fetchRows(
       table: 'measurements',
-      columns: 'id,tree_id,measured_at,circumference_cm,dbh_cm,height_m,method,'
+      columns:
+          'id,tree_id,measured_at,circumference_cm,dbh_cm,height_m,method,'
           'photo_url,lat,lng,agb_kg,bgb_kg,biomass_kg,carbon_kg,co2e_kg,'
           'formula_version,params_json,flag,flag_reason,verified_by,created_by,'
           'created_at,updated_at',
@@ -732,7 +1028,8 @@ class SupabaseSyncService {
           biomassKg: _dbl(row['biomass_kg']),
           carbonKg: _dbl(row['carbon_kg']),
           co2eKg: _dbl(row['co2e_kg']),
-          formulaVersion: (row['formula_version'] as String?) ?? 'chave_2014_v1',
+          formulaVersion:
+              (row['formula_version'] as String?) ?? 'chave_2014_v1',
           paramsJson: Value(_jsonText(row['params_json'])),
           flag: Value((row['flag'] as String?) ?? 'none'),
           flagReason: Value(row['flag_reason'] as String?),
@@ -743,14 +1040,21 @@ class SupabaseSyncService {
           synced: const Value(true),
         ),
     ];
-    await db.batch((b) => b.insertAll(db.measurements, companions, mode: InsertMode.insertOrReplace));
+    await db.batch(
+      (b) => b.insertAll(
+        db.measurements,
+        companions,
+        mode: InsertMode.insertOrReplace,
+      ),
+    );
     return companions.length;
   }
 
   Future<int> _pullProjects({String? societyId}) async {
     final rows = await _fetchRows(
       table: 'carbon_projects',
-      columns: 'id,society_id,title,description,category,location_boundary,'
+      columns:
+          'id,society_id,title,description,category,location_boundary,'
           'vintage_year,estimated_tonnes,verified_tonnes,issued_credits,'
           'available_credits,price_per_credit_usd,status,is_officially_verified,'
           'is_demo_data,registry_name,created_by,created_at,updated_at',
@@ -775,7 +1079,9 @@ class SupabaseSyncService {
           availableCredits: Value(_dbl(row['available_credits'])),
           pricePerCreditUsd: Value(_dbl(row['price_per_credit_usd'])),
           status: Value((row['status'] as String?) ?? 'draft'),
-          isOfficiallyVerified: Value((row['is_officially_verified'] as bool?) ?? false),
+          isOfficiallyVerified: Value(
+            (row['is_officially_verified'] as bool?) ?? false,
+          ),
           isDemoData: Value((row['is_demo_data'] as bool?) ?? false),
           createdBy: (row['created_by'] as String?) ?? '',
           createdAt: _date(row['created_at']),
@@ -783,14 +1089,21 @@ class SupabaseSyncService {
           synced: const Value(true),
         ),
     ];
-    await db.batch((b) => b.insertAll(db.carbonProjects, companions, mode: InsertMode.insertOrReplace));
+    await db.batch(
+      (b) => b.insertAll(
+        db.carbonProjects,
+        companions,
+        mode: InsertMode.insertOrReplace,
+      ),
+    );
     return companions.length;
   }
 
   Future<int> _pullListings({String? societyId}) async {
     final rows = await _fetchRows(
       table: 'marketplace_listings',
-      columns: 'id,project_id,society_id,vintage_year,standard_name,'
+      columns:
+          'id,project_id,society_id,vintage_year,standard_name,'
           'available_credits,price_per_credit_usd,currency,status,created_at,updated_at',
       filterColumn: 'society_id',
       filterValue: societyId,
@@ -813,7 +1126,13 @@ class SupabaseSyncService {
           synced: const Value(true),
         ),
     ];
-    await db.batch((b) => b.insertAll(db.marketplaceListings, companions, mode: InsertMode.insertOrReplace));
+    await db.batch(
+      (b) => b.insertAll(
+        db.marketplaceListings,
+        companions,
+        mode: InsertMode.insertOrReplace,
+      ),
+    );
     return companions.length;
   }
 
@@ -822,7 +1141,8 @@ class SupabaseSyncService {
     if (uid == null) return 0;
     final rows = await _fetchRows(
       table: 'notifications',
-      columns: 'id,user_id,society_id,title,body,category,entity_id,is_read,created_at',
+      columns:
+          'id,user_id,society_id,title,body,category,entity_id,is_read,created_at',
       filterColumn: 'user_id',
       filterValue: uid,
     );
@@ -842,8 +1162,259 @@ class SupabaseSyncService {
           synced: const Value(true),
         ),
     ];
-    await db.batch((b) => b.insertAll(db.notifications, companions, mode: InsertMode.insertOrReplace));
+    await db.batch(
+      (b) => b.insertAll(
+        db.notifications,
+        companions,
+        mode: InsertMode.insertOrReplace,
+      ),
+    );
     return companions.length;
+  }
+
+  // ===========================================================================
+  // SERVER-FIRST WRITES (house permanence + adoption workflow)
+  // ===========================================================================
+
+  bool get canWriteToServer =>
+      client != null && client!.auth.currentUser != null;
+
+  /// Creates a unit through the server RPC so the house + membership are
+  /// persisted atomically. The local row is cached only after the server
+  /// confirms, which is why "Saved" is never shown for a failed request.
+  Future<House> createHouseApplicationRemote({
+    required String societyId,
+    required String houseNo,
+    String block = '',
+    String streetNo = '',
+    String propertyAddress = '',
+    required String ownerName,
+    String type = 'home',
+    String ownershipStatus = 'owner',
+    bool testingIdentitySkipped = false,
+  }) async {
+    final supabase = client;
+    if (supabase == null || supabase.auth.currentUser == null) {
+      throw StateError('Internet connection required to save this unit.');
+    }
+
+    Map<String, dynamic> row;
+    try {
+      final res = await supabase.rpc(
+        'create_house_application',
+        params: {
+          'p_society_id': societyId,
+          'p_house_no': houseNo,
+          'p_block': block,
+          'p_street_no': streetNo,
+          'p_property_address': propertyAddress,
+          'p_owner_name': ownerName,
+          'p_type': type,
+          'p_ownership_status': ownershipStatus,
+          'p_testing_identity_skipped': testingIdentitySkipped,
+        },
+      );
+      row = Map<String, dynamic>.from(res as Map);
+    } on PostgrestException catch (e) {
+      throw StateError(e.message);
+    } catch (e) {
+      throw StateError('Could not save the unit: $e');
+    }
+
+    final houseId = row['id'] as String;
+    await db
+        .into(db.houses)
+        .insertOnConflictUpdate(
+          HousesCompanion.insert(
+            id: houseId,
+            societyId: row['society_id'] as String,
+            houseNo: (row['house_no'] as String?) ?? houseNo,
+            block: Value((row['block'] as String?) ?? ''),
+            streetNo: Value((row['street_no'] as String?) ?? ''),
+            propertyAddress: Value((row['property_address'] as String?) ?? ''),
+            ownerName: (row['owner_name'] as String?) ?? ownerName,
+            type: Value((row['type'] as String?) ?? type),
+            ownershipStatus: Value(
+              (row['ownership_status'] as String?) ?? ownershipStatus,
+            ),
+            verificationStatus: Value(
+              (row['verification_status'] as String?) ?? 'pending_verification',
+            ),
+            rejectionReason: Value(row['rejection_reason'] as String?),
+            testingIdentitySkipped: Value(
+              (row['testing_identity_skipped'] as bool?) ?? false,
+            ),
+            createdBy: Value(row['created_by'] as String?),
+            createdAt: _date(row['created_at']),
+            updatedAt: _date(row['updated_at']),
+            synced: const Value(true),
+          ),
+        );
+
+    final uid = (row['created_by'] as String?) ?? supabase.auth.currentUser!.id;
+    await db
+        .into(db.houseMembers)
+        .insertOnConflictUpdate(
+          HouseMembersCompanion.insert(
+            houseId: houseId,
+            userId: uid,
+            createdAt: _date(row['created_at']),
+            updatedAt: _date(row['updated_at']),
+            synced: const Value(true),
+          ),
+        );
+
+    return (await (db.select(
+      db.houses,
+    )..where((h) => h.id.equals(houseId))).getSingle());
+  }
+
+  Future<TreeAdoption> requestTreeAdoptionRemote({
+    required String treeId,
+    String? campaignId,
+    String notes = '',
+  }) async {
+    final supabase = client;
+    if (supabase == null || supabase.auth.currentUser == null) {
+      throw StateError('Internet connection required to request an adoption.');
+    }
+    Map<String, dynamic> row;
+    try {
+      final res = await supabase.rpc(
+        'request_tree_adoption',
+        params: {
+          'p_tree_id': treeId,
+          'p_campaign_id': campaignId,
+          'p_notes': notes,
+        },
+      );
+      row = Map<String, dynamic>.from(res as Map);
+    } on PostgrestException catch (e) {
+      throw StateError(e.message);
+    } catch (e) {
+      throw StateError('Could not request the adoption: $e');
+    }
+    return _cacheAdoption(row);
+  }
+
+  Future<TreeAdoption> reviewTreeAdoptionRemote({
+    required String adoptionId,
+    required bool approve,
+    String? reason,
+  }) async {
+    final supabase = client;
+    if (supabase == null || supabase.auth.currentUser == null) {
+      throw StateError('Internet connection required to review an adoption.');
+    }
+    Map<String, dynamic> row;
+    try {
+      final res = await supabase.rpc(
+        'review_tree_adoption',
+        params: {
+          'p_adoption_id': adoptionId,
+          'p_approve': approve,
+          'p_reason': reason,
+        },
+      );
+      row = Map<String, dynamic>.from(res as Map);
+    } on PostgrestException catch (e) {
+      throw StateError(e.message);
+    } catch (e) {
+      throw StateError('Could not review the adoption: $e');
+    }
+    return _cacheAdoption(row);
+  }
+
+  Future<TreeCareLog> logTreeCareRemote({
+    required String adoptionId,
+    required String careType,
+    String notes = '',
+    String? photoUrl,
+  }) async {
+    final supabase = client;
+    if (supabase == null || supabase.auth.currentUser == null) {
+      throw StateError('Internet connection required to log care.');
+    }
+    Map<String, dynamic> row;
+    try {
+      final res = await supabase.rpc(
+        'log_tree_care',
+        params: {
+          'p_adoption_id': adoptionId,
+          'p_care_type': careType,
+          'p_notes': notes,
+          'p_photo_url': photoUrl,
+        },
+      );
+      row = Map<String, dynamic>.from(res as Map);
+    } on PostgrestException catch (e) {
+      throw StateError(e.message);
+    } catch (e) {
+      throw StateError('Could not log care: $e');
+    }
+    return _cacheCareLog(row);
+  }
+
+  Future<TreeCareLog> verifyTreeCareRemote({
+    required String logId,
+    required bool approve,
+    String? reason,
+  }) async {
+    final supabase = client;
+    if (supabase == null || supabase.auth.currentUser == null) {
+      throw StateError('Internet connection required to verify care.');
+    }
+    Map<String, dynamic> row;
+    try {
+      final res = await supabase.rpc(
+        'verify_tree_care',
+        params: {'p_log_id': logId, 'p_approve': approve, 'p_reason': reason},
+      );
+      row = Map<String, dynamic>.from(res as Map);
+    } on PostgrestException catch (e) {
+      throw StateError(e.message);
+    } catch (e) {
+      throw StateError('Could not verify the care log: $e');
+    }
+    return _cacheCareLog(row);
+  }
+
+  Future<TreeAdoption> releaseTreeAdoptionRemote(String adoptionId) async {
+    final supabase = client;
+    if (supabase == null || supabase.auth.currentUser == null) {
+      throw StateError('Internet connection required to release an adoption.');
+    }
+    Map<String, dynamic> row;
+    try {
+      final res = await supabase.rpc(
+        'release_tree_adoption',
+        params: {'p_adoption_id': adoptionId},
+      );
+      row = Map<String, dynamic>.from(res as Map);
+    } on PostgrestException catch (e) {
+      throw StateError(e.message);
+    } catch (e) {
+      throw StateError('Could not release the adoption: $e');
+    }
+    return _cacheAdoption(row);
+  }
+
+  Future<TreeAdoption> _cacheAdoption(Map<String, dynamic> row) async {
+    await db
+        .into(db.treeAdoptions)
+        .insertOnConflictUpdate(_adoptionCompanion(row));
+    return (await (db.select(
+      db.treeAdoptions,
+    )..where((a) => a.id.equals(row['id'] as String))).getSingle());
+  }
+
+  Future<TreeCareLog> _cacheCareLog(Map<String, dynamic> row) async {
+    await db
+        .into(db.treeCareLogs)
+        .insertOnConflictUpdate(_careLogCompanion(row));
+    return (await (db.select(
+      db.treeCareLogs,
+    )..where((l) => l.id.equals(row['id'] as String))).getSingle());
   }
 
   Future<List<Map<String, dynamic>>> _fetchRows({
@@ -876,31 +1447,173 @@ class SupabaseSyncService {
 
   double _dbl(dynamic v) => v is num ? v.toDouble() : 0.0;
 
-/// jsonb columns arrive as maps/lists from PostgREST; Drift stores text.
-String _jsonText(dynamic v) {
-  if (v == null) return '{}';
-  if (v is String) return v;
-  try {
-    return jsonEncode(v);
-  } catch (_) {
-    return '{}';
+  /// jsonb columns arrive as maps/lists from PostgREST; Drift stores text.
+  String _jsonText(dynamic v) {
+    if (v == null) return '{}';
+    if (v is String) return v;
+    try {
+      return jsonEncode(v);
+    } catch (_) {
+      return '{}';
+    }
   }
-}
+
   double? _dblOrNull(dynamic v) => v is num ? v.toDouble() : null;
   int? _intOrNull(dynamic v) => v is num ? v.toInt() : null;
-  DateTime _date(dynamic v) => v is String ? DateTime.parse(v).toUtc() : DateTime.now().toUtc();
-  DateTime? _dateOrNull(dynamic v) => v is String ? DateTime.parse(v).toUtc() : null;
+  DateTime _date(dynamic v) =>
+      v is String ? DateTime.parse(v).toUtc() : DateTime.now().toUtc();
+  DateTime? _dateOrNull(dynamic v) =>
+      v is String ? DateTime.parse(v).toUtc() : null;
 
   Future<Society?> lookupAndJoinSocietyRemote(String inviteCode) async {
     if (client == null) return null;
-    try {
-      final rows = await client!.rpc('join_society_by_invite_code', params: {'p_invite_code': inviteCode});
-      if (rows is List && rows.isNotEmpty) {
-        final r = Map<String, dynamic>.from(rows.first as Map);
-        await db.into(db.societies).insertOnConflictUpdate(_societyCompanion(r));
-        return await (db.select(db.societies)..where((t) => t.id.equals(r['id']))).getSingleOrNull();
-      }
-    } catch (_) {}
+    // Do not swallow the error: the onboarding screen must show the real
+    // reason (invalid code, pending account, blocked society) instead of
+    // silently doing nothing.
+    final rows = await client!.rpc(
+      'join_society_by_invite_code',
+      params: {'p_invite_code': inviteCode},
+    );
+    if (rows is List && rows.isNotEmpty) {
+      final r = Map<String, dynamic>.from(rows.first as Map);
+      await db.into(db.societies).insertOnConflictUpdate(_societyCompanion(r));
+      return await (db.select(
+        db.societies,
+      )..where((t) => t.id.equals(r['id']))).getSingleOrNull();
+    }
     return null;
+  }
+
+  /// Server-authoritative role / status / buyer-verification change.
+  ///
+  /// Throws when the cloud is unavailable or the RPC rejects the action, so
+  /// the caller never edits the local cache without server acceptance.
+  Future<void> adminUpdateUserAccess({
+    required String targetUserId,
+    UserRole? role,
+    UserAccountStatus? status,
+    bool? buyerVerified,
+  }) async {
+    final supabase = client;
+    if (supabase == null ||
+        supabase.auth.currentUser == null ||
+        !hasCloudSession) {
+      throw StateError('Changing user access requires a cloud connection.');
+    }
+    await supabase.rpc(
+      'admin_update_user_access',
+      params: {
+        'p_target_user_id': targetUserId,
+        'p_role': role?.dbValue,
+        'p_status': status?.dbValue,
+        'p_buyer_verified': buyerVerified,
+      },
+    );
+  }
+
+  /// Super Admin soft-deletes a tree through the server RPC. The local row is
+  /// marked deleted only after the server confirms, so the UI never shows a
+  /// deletion that did not happen.
+  Future<void> adminDeleteTreeRemote(String treeId) async {
+    final supabase = client;
+    if (supabase == null ||
+        supabase.auth.currentUser == null ||
+        !hasCloudSession) {
+      throw StateError('Deleting a tree requires a cloud connection.');
+    }
+    try {
+      await supabase.rpc('admin_delete_tree', params: {'p_tree_id': treeId});
+    } on PostgrestException catch (e) {
+      throw StateError(e.message);
+    }
+    final now = DateTime.now().toUtc();
+    await (db.update(db.trees)..where((t) => t.id.equals(treeId))).write(
+      TreesCompanion(
+        deletedAt: Value(now),
+        status: const Value('removed'),
+        updatedAt: Value(now),
+        synced: const Value(true),
+      ),
+    );
+  }
+
+  /// Super Admin soft-deletes a house (and archives its live trees) through
+  /// the server RPC.
+  Future<void> adminDeleteHouseRemote(String houseId) async {
+    final supabase = client;
+    if (supabase == null ||
+        supabase.auth.currentUser == null ||
+        !hasCloudSession) {
+      throw StateError('Deleting a house requires a cloud connection.');
+    }
+    try {
+      await supabase.rpc('admin_delete_house', params: {'p_house_id': houseId});
+    } on PostgrestException catch (e) {
+      throw StateError(e.message);
+    }
+    final now = DateTime.now().toUtc();
+    await (db.update(db.houses)..where((h) => h.id.equals(houseId))).write(
+      HousesCompanion(
+        deletedAt: Value(now),
+        updatedAt: Value(now),
+        synced: const Value(true),
+      ),
+    );
+    await (db.update(db.trees)..where((t) => t.houseId.equals(houseId))).write(
+      TreesCompanion(
+        deletedAt: Value(now),
+        status: const Value('removed'),
+        updatedAt: Value(now),
+        synced: const Value(true),
+      ),
+    );
+  }
+
+  /// Super Admin soft-deletes a society. [confirmName] must match the society
+  /// name exactly; the RPC refuses when purchase history exists.
+  Future<void> adminDeleteSocietyRemote(
+    String societyId, {
+    required String confirmName,
+  }) async {
+    final supabase = client;
+    if (supabase == null ||
+        supabase.auth.currentUser == null ||
+        !hasCloudSession) {
+      throw StateError('Deleting a society requires a cloud connection.');
+    }
+    try {
+      await supabase.rpc(
+        'admin_delete_society',
+        params: {'p_society_id': societyId, 'p_confirm_name': confirmName},
+      );
+    } on PostgrestException catch (e) {
+      throw StateError(e.message);
+    }
+    final now = DateTime.now().toUtc();
+    await (db.update(db.societies)..where((s) => s.id.equals(societyId))).write(
+      SocietiesCompanion(
+        deletedAt: Value(now),
+        status: const Value('suspended'),
+        updatedAt: Value(now),
+        synced: const Value(true),
+      ),
+    );
+    await (db.update(db.users)..where((u) => u.societyId.equals(societyId)))
+        .write(const UsersCompanion(societyId: Value(null)));
+  }
+
+  /// Server-side proof that this session was created by an email OTP.
+  ///
+  /// The RPC rejects password-only sessions, so the local `email_verified`
+  /// flag can never be flipped by simply editing local storage.
+  Future<void> markMyEmailVerified() async {
+    final supabase = client;
+    if (supabase == null) return;
+    try {
+      await supabase.rpc('mark_my_email_verified');
+    } catch (e) {
+      debugPrint('[auth] mark_my_email_verified failed: $e');
+      rethrow;
+    }
   }
 }

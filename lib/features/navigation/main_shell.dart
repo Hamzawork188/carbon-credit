@@ -222,6 +222,7 @@ class _MainShellState extends ConsumerState<MainShell> {
         ];
 
       case UserRole.resident:
+      case UserRole.commercial:
         return [
           _NavDestinationItem(
             id: 'primary',

@@ -8,8 +8,9 @@ class AuthorizationService {
   const AuthorizationService._();
 
   /// Approved application roles:
-  /// 5 core roles (super_admin, society_admin, environmental_officer, resident,
-  /// carbon_credit_buyer) + 1 explicitly approved hierarchical role (pool_admin).
+  /// 6 core roles (super_admin, society_admin, environmental_officer, resident,
+  /// commercial, carbon_credit_buyer) + 1 explicitly approved hierarchical role
+  /// (pool_admin).
   static bool isReadOnly(UserRole role) => role == UserRole.poolAdmin;
 
   static bool canManagePlatform(UserRole role) => role == UserRole.superAdmin;
@@ -51,19 +52,19 @@ class AuthorizationService {
     if (role == UserRole.poolAdmin || role == UserRole.carbonCreditBuyer) {
       return false;
     }
-    if (role == UserRole.resident) {
+    if (role.isResidentLike) {
       return !isVerified;
     }
     return true;
   }
 
   static bool canSubmitHouseApplication(UserRole role) =>
-      role == UserRole.resident ||
+      role.isResidentLike ||
       role == UserRole.societyAdmin ||
       role == UserRole.superAdmin;
 
   static bool canSubmitTreeRequest(UserRole role) =>
-      role == UserRole.resident ||
+      role.isResidentLike ||
       role == UserRole.environmentalOfficer ||
       role == UserRole.societyAdmin ||
       role == UserRole.superAdmin;
@@ -78,7 +79,7 @@ class AuthorizationService {
     UserRole role, {
     required bool buyerVerified,
   }) {
-    if (role == UserRole.superAdmin) return true;
+    // Super Admin never buys credits: separation of duties.
     return role == UserRole.carbonCreditBuyer && buyerVerified;
   }
 

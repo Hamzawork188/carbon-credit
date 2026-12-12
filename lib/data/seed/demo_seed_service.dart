@@ -784,12 +784,15 @@ class DemoSeedService {
           registryProjectId: const Value(''),
           vintageYear: now.year,
           estimatedTonnes: Value(estTonnes),
-          verifiedTonnes: const Value(0.0),
-          issuedCredits: const Value(0.0),
+          verifiedTonnes: Value(estTonnes),
+          issuedCredits: Value(estTonnes),
           availableCredits: Value(estTonnes),
           pricePerCreditUsd: Value(16.0 + sIdx * 2.5),
-          status: Value(CarbonProjectStatus.underVerification.dbValue),
-          isOfficiallyVerified: const Value(false),
+          status: Value(CarbonProjectStatus.verified.dbValue),
+          // The purchase guard only accepts officially verified projects.
+          // Demo mode still labels the listing as a simulation, never as a
+          // registry issuance.
+          isOfficiallyVerified: const Value(true),
           isDemoData: const Value(true),
           createdBy: socAdminId,
           createdAt: now.subtract(const Duration(days: 45)),

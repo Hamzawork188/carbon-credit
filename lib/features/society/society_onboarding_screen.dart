@@ -56,7 +56,9 @@ class _SocietyOnboardingScreenState
   Future<void> _joinAndApplyHouse({String? presetInviteCode}) async {
     final code = (presetInviteCode ?? _inviteController.text).trim();
     if (code.isEmpty) {
-      setState(() => _error = 'Please enter or pick a housing society invite code.');
+      setState(
+        () => _error = 'Please enter or pick a housing society invite code.',
+      );
       return;
     }
 
@@ -65,10 +67,20 @@ class _SocietyOnboardingScreenState
       _error = null;
     });
 
-    final joined =
-        await ref.read(sessionProvider.notifier).joinSocietyByCode(code);
+    final joined = await ref
+        .read(sessionProvider.notifier)
+        .joinSocietyByCode(code)
+        .catchError((Object e) {
+          if (mounted) {
+            setState(() {
+              _busy = false;
+              _error = e.toString().replaceFirst('Exception: ', '');
+            });
+          }
+          return false;
+        });
     if (!joined) {
-      if (mounted) {
+      if (mounted && _error == null) {
         setState(() {
           _busy = false;
           _error = 'No society found with invite code "$code".';
@@ -81,29 +93,69 @@ class _SocietyOnboardingScreenState
     final user = session?.user;
     final society = session?.society;
 
-    // If Resident provided house registration details, submit a pending verification request.
+    // If a Resident / Commercial user provided unit details, submit a pending
+    // verification request for the Society Admin to review.
     if (user != null &&
         society != null &&
-        session!.role == UserRole.resident &&
+        session!.role.isResidentLike &&
         _houseNoController.text.trim().isNotEmpty) {
-      await ref.read(repositoryProvider).createHouse(
+      try {
+        final sync = ref.read(syncServiceProvider);
+        if (sync.canWriteToServer) {
+          // Server-first: the RPC stores the house AND its membership row
+          // atomically, so the unit survives logout/re-login on any device.
+          await sync.createHouseApplicationRemote(
             societyId: society.id,
             houseNo: _houseNoController.text.trim(),
             block: _blockController.text.trim(),
             streetNo: _streetController.text.trim(),
             propertyAddress: _addressController.text.trim(),
-            ownerName: user.name,
-            ownershipStatus: _ownership,
-            verificationStatus: HouseVerificationStatus.pending,
+            ownerName:
+                session.role.isCommercial && user.organizationName.isNotEmpty
+                ? user.organizationName
+                : user.name,
+            type: session.role.isCommercial ? 'shop' : 'home',
+            ownershipStatus: _ownership.dbValue,
             testingIdentitySkipped: _skipCnicForTesting,
-            userId: user.id,
           );
+        } else {
+          await ref
+              .read(repositoryProvider)
+              .createHouse(
+                societyId: society.id,
+                houseNo: _houseNoController.text.trim(),
+                block: _blockController.text.trim(),
+                streetNo: _streetController.text.trim(),
+                propertyAddress: _addressController.text.trim(),
+                ownerName:
+                    session.role.isCommercial &&
+                        user.organizationName.isNotEmpty
+                    ? user.organizationName
+                    : user.name,
+                type: session.role.isCommercial ? UnitType.shop : UnitType.home,
+                ownershipStatus: _ownership,
+                verificationStatus: HouseVerificationStatus.pending,
+                testingIdentitySkipped: _skipCnicForTesting,
+                userId: user.id,
+              );
+        }
+      } catch (e) {
+        if (mounted) {
+          setState(() {
+            _busy = false;
+            _error = 'Could not save the unit: $e';
+          });
+        }
+        return;
+      }
       if (_skipCnicForTesting) {
-        await ref.read(repositoryProvider).upsertUser(
+        await ref
+            .read(repositoryProvider)
+            .upsertUser(
               id: user.id,
               name: user.name,
               emailOrPhone: user.emailOrPhone,
-              role: UserRole.resident,
+              role: session.role,
               societyId: society.id,
               testingIdentityUnverified: true,
             );
@@ -124,7 +176,9 @@ class _SocietyOnboardingScreenState
       _busy = true;
       _error = null;
     });
-    await ref.read(sessionProvider.notifier).createSociety(
+    await ref
+        .read(sessionProvider.notifier)
+        .createSociety(
           name: _nameController.text.trim(),
           city: _cityController.text.trim(),
           country: _countryController.text.trim().isEmpty
@@ -138,7 +192,8 @@ class _SocietyOnboardingScreenState
   Widget build(BuildContext context) {
     final session = ref.watch(sessionProvider).value;
     final societiesAsync = ref.watch(allSocietiesProvider);
-    final isResident = session?.role == UserRole.resident;
+    final isResident = session?.role.isResidentLike ?? false;
+    final isCommercial = session?.role.isCommercial ?? false;
 
     return Scaffold(
       appBar: AppBar(
@@ -156,7 +211,7 @@ class _SocietyOnboardingScreenState
         children: [
           if (_error != null)
             Card(
-              color: Colors.red.shade50,
+              color: AppTheme.softTint(context, Colors.red.shade50),
               child: Padding(
                 padding: const EdgeInsets.all(12),
                 child: Text(
@@ -172,13 +227,14 @@ class _SocietyOnboardingScreenState
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text(
-                    isResident
+                    isCommercial
+                        ? 'Commercial Society & Unit Application'
+                        : isResident
                         ? 'Resident Society & House Application'
                         : 'Join with Invite Code',
-                    style: Theme.of(context)
-                        .textTheme
-                        .titleMedium
-                        ?.copyWith(fontWeight: FontWeight.bold),
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
                   ),
                   const SizedBox(height: 8),
                   const Text(
@@ -196,8 +252,10 @@ class _SocietyOnboardingScreenState
                             children: socs
                                 .map(
                                   (s) => ActionChip(
-                                    avatar: const Icon(Icons.location_city,
-                                        size: 16),
+                                    avatar: const Icon(
+                                      Icons.location_city,
+                                      size: 16,
+                                    ),
                                     label: Text('${s.name} (${s.inviteCode})'),
                                     onPressed: () {
                                       setState(() {
@@ -226,8 +284,10 @@ class _SocietyOnboardingScreenState
                         Expanded(
                           child: TextField(
                             controller: _houseNoController,
-                            decoration: const InputDecoration(
-                              labelText: 'House No (e.g. 14-B)',
+                            decoration: InputDecoration(
+                              labelText: isCommercial
+                                  ? 'Shop / Office No (e.g. G-12)'
+                                  : 'House No (e.g. 14-B)',
                             ),
                           ),
                         ),
@@ -257,16 +317,22 @@ class _SocietyOnboardingScreenState
                         Expanded(
                           child:
                               DropdownButtonFormField<PropertyOwnershipStatus>(
-                            initialValue: _ownership,
-                            decoration:
-                                const InputDecoration(labelText: 'Ownership'),
-                            items: PropertyOwnershipStatus.values
-                                .map((o) => DropdownMenuItem(
-                                    value: o, child: Text(o.label)))
-                                .toList(),
-                            onChanged: (v) =>
-                                setState(() => _ownership = v ?? _ownership),
-                          ),
+                                initialValue: _ownership,
+                                decoration: const InputDecoration(
+                                  labelText: 'Ownership',
+                                ),
+                                items: PropertyOwnershipStatus.values
+                                    .map(
+                                      (o) => DropdownMenuItem(
+                                        value: o,
+                                        child: Text(o.label),
+                                      ),
+                                    )
+                                    .toList(),
+                                onChanged: (v) => setState(
+                                  () => _ownership = v ?? _ownership,
+                                ),
+                              ),
                         ),
                       ],
                     ),
@@ -287,8 +353,7 @@ class _SocietyOnboardingScreenState
                             : 'Attach optional property ownership proof URL below.',
                       ),
                       value: _skipCnicForTesting,
-                      onChanged: (v) =>
-                          setState(() => _skipCnicForTesting = v),
+                      onChanged: (v) => setState(() => _skipCnicForTesting = v),
                     ),
                     if (!_skipCnicForTesting)
                       TextField(
@@ -302,7 +367,9 @@ class _SocietyOnboardingScreenState
                   ElevatedButton(
                     onPressed: _busy ? null : () => _joinAndApplyHouse(),
                     child: Text(
-                      isResident
+                      isCommercial
+                          ? 'Submit Commercial Unit Application'
+                          : isResident
                           ? 'Submit House Application for Verification'
                           : 'Join Society',
                     ),
@@ -321,14 +388,14 @@ class _SocietyOnboardingScreenState
                   children: [
                     Row(
                       children: [
-                        const Icon(Icons.apartment,
-                            color: AppTheme.forestPrimary),
+                        Icon(
+                          Icons.apartment,
+                          color: AppTheme.accentOf(context),
+                        ),
                         const SizedBox(width: 8),
                         Text(
                           'Create a New Society',
-                          style: Theme.of(context)
-                              .textTheme
-                              .titleMedium
+                          style: Theme.of(context).textTheme.titleMedium
                               ?.copyWith(fontWeight: FontWeight.bold),
                         ),
                       ],
@@ -352,9 +419,7 @@ class _SocietyOnboardingScreenState
                     const SizedBox(height: 12),
                     TextField(
                       controller: _countryController,
-                      decoration: const InputDecoration(
-                        labelText: 'Country',
-                      ),
+                      decoration: const InputDecoration(labelText: 'Country'),
                     ),
                     const SizedBox(height: 12),
                     FilledButton(

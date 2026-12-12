@@ -48,7 +48,7 @@ class StockAndFluxSummaryCard extends StatelessWidget {
           children: [
             Row(
               children: [
-                const Icon(Icons.forest, color: AppTheme.forestPrimary),
+                Icon(Icons.forest, color: AppTheme.accentOf(context)),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Column(
@@ -58,7 +58,7 @@ class StockAndFluxSummaryCard extends StatelessWidget {
                         title,
                         style: Theme.of(context).textTheme.titleMedium?.copyWith(
                               fontWeight: FontWeight.bold,
-                              color: AppTheme.forestPrimary,
+                              color: AppTheme.accentOf(context),
                             ),
                       ),
                       if (subtitle != null)

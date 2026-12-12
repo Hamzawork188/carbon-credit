@@ -26,6 +26,7 @@ class Societies extends Table {
   TextColumn get country => text().withDefault(const Constant('Pakistan'))();
   TextColumn get inviteCode => text()();
   TextColumn get status => text().withDefault(const Constant('approved'))();
+  DateTimeColumn get deletedAt => dateTime().nullable()();
   DateTimeColumn get createdAt => dateTime()();
   DateTimeColumn get updatedAt => dateTime()();
   BoolColumn get synced => boolean().withDefault(const Constant(false))();
@@ -46,8 +47,8 @@ class Users extends Table {
   TextColumn get status => text().withDefault(const Constant('active'))();
   BoolColumn get emailVerified =>
       boolean().withDefault(const Constant(false))();
-  TextColumn get organizationName =>
-      text().withDefault(const Constant(''))();
+  TextColumn get organizationName => text().withDefault(const Constant(''))();
+  TextColumn get businessType => text().withDefault(const Constant(''))();
   TextColumn get buyerType =>
       text().withDefault(const Constant('individual'))();
   TextColumn get country => text().withDefault(const Constant('Pakistan'))();
@@ -55,6 +56,8 @@ class Users extends Table {
   TextColumn get contactPerson => text().withDefault(const Constant(''))();
   BoolColumn get buyerVerified =>
       boolean().withDefault(const Constant(false))();
+  BoolColumn get registrationCompleted =>
+      boolean().withDefault(const Constant(true))();
   BoolColumn get testingIdentityUnverified =>
       boolean().withDefault(const Constant(false))();
   TextColumn get passwordHash => text().withDefault(const Constant(''))();
@@ -98,6 +101,7 @@ class Houses extends Table {
   BoolColumn get testingIdentitySkipped =>
       boolean().withDefault(const Constant(false))();
   TextColumn get createdBy => text().nullable()();
+  DateTimeColumn get deletedAt => dateTime().nullable()();
   DateTimeColumn get createdAt => dateTime()();
   DateTimeColumn get updatedAt => dateTime()();
   BoolColumn get synced => boolean().withDefault(const Constant(false))();
@@ -173,8 +177,7 @@ class Trees extends Table {
   TextColumn get verifiedBy => text().nullable()();
   BoolColumn get isUnsupportedForm =>
       boolean().withDefault(const Constant(false))();
-  BoolColumn get isDemoData =>
-      boolean().withDefault(const Constant(false))();
+  BoolColumn get isDemoData => boolean().withDefault(const Constant(false))();
   DateTimeColumn get deletedAt => dateTime().nullable()();
   TextColumn get createdBy => text()();
   DateTimeColumn get createdAt => dateTime()();
@@ -312,7 +315,34 @@ class TreeAdoptions extends Table {
   TextColumn get societyId => text()();
   TextColumn get userId => text()();
   TextColumn get notes => text().withDefault(const Constant(''))();
+  TextColumn get status => text().withDefault(const Constant('pending'))();
+  TextColumn get approvedBy => text().nullable()();
+  DateTimeColumn get approvedAt => dateTime().nullable()();
+  TextColumn get rejectionReason => text().nullable()();
+  DateTimeColumn get careStartDate => dateTime().nullable()();
+  DateTimeColumn get nextCareDue => dateTime().nullable()();
+  DateTimeColumn get lastCareAt => dateTime().nullable()();
   DateTimeColumn get adoptedAt => dateTime()();
+  DateTimeColumn get updatedAt => dateTime().nullable()();
+  BoolColumn get synced => boolean().withDefault(const Constant(false))();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+class TreeCareLogs extends Table {
+  TextColumn get id => text()();
+  TextColumn get adoptionId => text()();
+  TextColumn get treeId => text()();
+  TextColumn get performedBy => text()();
+  TextColumn get careType => text().withDefault(const Constant('watering'))();
+  TextColumn get notes => text().withDefault(const Constant(''))();
+  TextColumn get photoUrl => text().nullable()();
+  DateTimeColumn get performedAt => dateTime()();
+  TextColumn get status => text().withDefault(const Constant('logged'))();
+  TextColumn get verifiedBy => text().nullable()();
+  DateTimeColumn get verifiedAt => dateTime().nullable()();
+  DateTimeColumn get createdAt => dateTime()();
   BoolColumn get synced => boolean().withDefault(const Constant(false))();
 
   @override
@@ -346,12 +376,10 @@ class CarbonProjects extends Table {
   TextColumn get description => text().withDefault(const Constant(''))();
   TextColumn get category =>
       text().withDefault(const Constant('urban_forestry'))();
-  TextColumn get locationBoundary =>
-      text().withDefault(const Constant(''))();
+  TextColumn get locationBoundary => text().withDefault(const Constant(''))();
   TextColumn get ownershipDocUrl => text().nullable()();
   TextColumn get baselineSummary => text().withDefault(const Constant(''))();
-  TextColumn get additionalityNotes =>
-      text().withDefault(const Constant(''))();
+  TextColumn get additionalityNotes => text().withDefault(const Constant(''))();
   TextColumn get methodology =>
       text().withDefault(const Constant('Chave et al. (2014) + IPCC'))();
   TextColumn get monitoringPlan => text().withDefault(const Constant(''))();
@@ -360,19 +388,16 @@ class CarbonProjects extends Table {
   TextColumn get registryName => text().withDefault(const Constant(''))();
   TextColumn get registryProjectId => text().withDefault(const Constant(''))();
   IntColumn get vintageYear => integer()();
-  RealColumn get estimatedTonnes =>
-      real().withDefault(const Constant(0.0))();
+  RealColumn get estimatedTonnes => real().withDefault(const Constant(0.0))();
   RealColumn get verifiedTonnes => real().withDefault(const Constant(0.0))();
   RealColumn get issuedCredits => real().withDefault(const Constant(0.0))();
-  RealColumn get availableCredits =>
-      real().withDefault(const Constant(0.0))();
+  RealColumn get availableCredits => real().withDefault(const Constant(0.0))();
   RealColumn get pricePerCreditUsd =>
       real().withDefault(const Constant(15.0))();
   TextColumn get status => text().withDefault(const Constant('draft'))();
   BoolColumn get isOfficiallyVerified =>
       boolean().withDefault(const Constant(false))();
-  BoolColumn get isDemoData =>
-      boolean().withDefault(const Constant(false))();
+  BoolColumn get isDemoData => boolean().withDefault(const Constant(false))();
   TextColumn get createdBy => text()();
   DateTimeColumn get createdAt => dateTime()();
   DateTimeColumn get updatedAt => dateTime()();
@@ -465,8 +490,7 @@ class Purchases extends Table {
   TextColumn get beneficiaryName => text().withDefault(const Constant(''))();
   TextColumn get retirementReason => text().withDefault(const Constant(''))();
   TextColumn get disputeNotes => text().nullable()();
-  BoolColumn get isDemoData =>
-      boolean().withDefault(const Constant(false))();
+  BoolColumn get isDemoData => boolean().withDefault(const Constant(false))();
   DateTimeColumn get createdAt => dateTime()();
   DateTimeColumn get updatedAt => dateTime()();
   BoolColumn get synced => boolean().withDefault(const Constant(false))();
@@ -547,7 +571,8 @@ class Complaints extends Table {
   TextColumn get areaId => text().nullable()();
   TextColumn get title => text()();
   TextColumn get description => text()();
-  TextColumn get category => text().withDefault(const Constant('tree_damage'))();
+  TextColumn get category =>
+      text().withDefault(const Constant('tree_damage'))();
   TextColumn get status => text().withDefault(const Constant('open'))();
   TextColumn get resolutionNotes => text().nullable()();
   TextColumn get resolvedBy => text().nullable()();
@@ -628,6 +653,7 @@ class AuditLogs extends Table {
     CarbonCalculations,
     PlantationCampaigns,
     TreeAdoptions,
+    TreeCareLogs,
     EmissionRecords,
     CarbonProjects,
     ProjectMonitorings,
@@ -650,85 +676,106 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 6;
+  int get schemaVersion => 10;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
-        onCreate: (m) async {
-          await m.createAll();
-          await _seedReferenceData();
-        },
-        onUpgrade: (m, from, to) async {
-          if (from < 2) {
-            await m.addColumn(societies, societies.status);
-            await m.addColumn(users, users.status);
-            await m.addColumn(users, users.emailVerified);
-            await m.addColumn(users, users.organizationName);
-            await m.addColumn(users, users.buyerVerified);
-            await m.addColumn(trees, trees.societyId);
-            await m.addColumn(trees, trees.areaId);
-            await m.addColumn(trees, trees.ownershipType);
-            await m.addColumn(trees, trees.estimatedAgeYears);
-            await m.addColumn(trees, trees.healthStatus);
-            await m.addColumn(trees, trees.verificationStatus);
-            await m.addColumn(trees, trees.verifiedBy);
-            await m.addColumn(measurements, measurements.verifiedBy);
+    onCreate: (m) async {
+      await m.createAll();
+      await _seedReferenceData();
+    },
+    onUpgrade: (m, from, to) async {
+      if (from < 2) {
+        await m.addColumn(societies, societies.status);
+        await m.addColumn(users, users.status);
+        await m.addColumn(users, users.emailVerified);
+        await m.addColumn(users, users.organizationName);
+        await m.addColumn(users, users.buyerVerified);
+        await m.addColumn(trees, trees.societyId);
+        await m.addColumn(trees, trees.areaId);
+        await m.addColumn(trees, trees.ownershipType);
+        await m.addColumn(trees, trees.estimatedAgeYears);
+        await m.addColumn(trees, trees.healthStatus);
+        await m.addColumn(trees, trees.verificationStatus);
+        await m.addColumn(trees, trees.verifiedBy);
+        await m.addColumn(measurements, measurements.verifiedBy);
 
-            await m.createTable(residentProfiles);
-            await m.createTable(societyAreas);
-            await m.createTable(treeRequests);
-            await m.createTable(treeInspections);
-            await m.createTable(carbonCalculations);
-            await m.createTable(plantationCampaigns);
-            await m.createTable(treeAdoptions);
-            await m.createTable(emissionRecords);
-            await m.createTable(carbonProjects);
-            await m.createTable(projectMonitorings);
-            await m.createTable(verificationRecords);
-            await m.createTable(carbonCredits);
-            await m.createTable(marketplaceListings);
-            await m.createTable(purchases);
-            await m.createTable(creditTransactions);
-            await m.createTable(creditRetirements);
-            await m.createTable(notifications);
-            await m.createTable(documents);
-            await m.createTable(complaints);
-          }
-          if (from < 3) {
-            await m.addColumn(users, users.phone);
-            await m.addColumn(users, users.buyerType);
-            await m.addColumn(users, users.country);
-            await m.addColumn(users, users.address);
-            await m.addColumn(users, users.contactPerson);
-            await m.addColumn(users, users.testingIdentityUnverified);
-            await m.addColumn(users, users.passwordHash);
+        await m.createTable(residentProfiles);
+        await m.createTable(societyAreas);
+        await m.createTable(treeRequests);
+        await m.createTable(treeInspections);
+        await m.createTable(carbonCalculations);
+        await m.createTable(plantationCampaigns);
+        await m.createTable(treeAdoptions);
+        await m.createTable(emissionRecords);
+        await m.createTable(carbonProjects);
+        await m.createTable(projectMonitorings);
+        await m.createTable(verificationRecords);
+        await m.createTable(carbonCredits);
+        await m.createTable(marketplaceListings);
+        await m.createTable(purchases);
+        await m.createTable(creditTransactions);
+        await m.createTable(creditRetirements);
+        await m.createTable(notifications);
+        await m.createTable(documents);
+        await m.createTable(complaints);
+      }
+      if (from < 3) {
+        await m.addColumn(users, users.phone);
+        await m.addColumn(users, users.buyerType);
+        await m.addColumn(users, users.country);
+        await m.addColumn(users, users.address);
+        await m.addColumn(users, users.contactPerson);
+        await m.addColumn(users, users.testingIdentityUnverified);
+        await m.addColumn(users, users.passwordHash);
 
-            await m.addColumn(houses, houses.streetNo);
-            await m.addColumn(houses, houses.propertyAddress);
-            await m.addColumn(houses, houses.ownershipStatus);
-            await m.addColumn(houses, houses.verificationStatus);
-            await m.addColumn(houses, houses.rejectionReason);
-            await m.addColumn(houses, houses.testingIdentitySkipped);
-            await m.addColumn(houses, houses.createdBy);
+        await m.addColumn(houses, houses.streetNo);
+        await m.addColumn(houses, houses.propertyAddress);
+        await m.addColumn(houses, houses.ownershipStatus);
+        await m.addColumn(houses, houses.verificationStatus);
+        await m.addColumn(houses, houses.rejectionReason);
+        await m.addColumn(houses, houses.testingIdentitySkipped);
+        await m.addColumn(houses, houses.createdBy);
 
-            await m.addColumn(carbonProjects, carbonProjects.isDemoData);
-            await m.addColumn(purchases, purchases.isDemoData);
-          }
-          if (from < 4) {
-            await m.alterTable(TableMigration(trees));
-          }
-          if (from < 5) {
-            await m.addColumn(users, users.username);
-            await m.addColumn(trees, trees.isDemoData);
-          }
-          if (from < 6) {
-            await m.createTable(pools);
-            await m.addColumn(societies, societies.poolId);
-            await m.addColumn(users, users.poolId);
-            await m.addColumn(houses, houses.type);
-          }
-        },
-      );
+        await m.addColumn(carbonProjects, carbonProjects.isDemoData);
+        await m.addColumn(purchases, purchases.isDemoData);
+      }
+      if (from < 4) {
+        await m.alterTable(TableMigration(trees));
+      }
+      if (from < 5) {
+        await m.addColumn(users, users.username);
+        await m.addColumn(trees, trees.isDemoData);
+      }
+      if (from < 6) {
+        await m.createTable(pools);
+        await m.addColumn(societies, societies.poolId);
+        await m.addColumn(users, users.poolId);
+        await m.addColumn(houses, houses.type);
+      }
+      if (from < 7) {
+        await m.addColumn(users, users.businessType);
+      }
+      if (from < 8) {
+        await m.addColumn(treeAdoptions, treeAdoptions.status);
+        await m.addColumn(treeAdoptions, treeAdoptions.approvedBy);
+        await m.addColumn(treeAdoptions, treeAdoptions.approvedAt);
+        await m.addColumn(treeAdoptions, treeAdoptions.rejectionReason);
+        await m.addColumn(treeAdoptions, treeAdoptions.careStartDate);
+        await m.addColumn(treeAdoptions, treeAdoptions.nextCareDue);
+        await m.addColumn(treeAdoptions, treeAdoptions.lastCareAt);
+        await m.addColumn(treeAdoptions, treeAdoptions.updatedAt);
+        await m.createTable(treeCareLogs);
+      }
+      if (from < 9) {
+        await m.addColumn(societies, societies.deletedAt);
+        await m.addColumn(houses, houses.deletedAt);
+      }
+      if (from < 10) {
+        await m.addColumn(users, users.registrationCompleted);
+      }
+    },
+  );
 
   Future<void> _seedReferenceData() async {
     final now = DateTime.now().toUtc();
@@ -775,8 +822,8 @@ class AppDatabase extends _$AppDatabase {
         'root_shoot_ratio': AppConstants.defaultRootShootRatio.toString(),
         'carbon_fraction': AppConstants.defaultCarbonFraction.toString(),
         'co2_factor': AppConstants.co2ToCarbonFactor.toString(),
-        'uncertainty_percent':
-            AppConstants.defaultUncertaintyPercent.toString(),
+        'uncertainty_percent': AppConstants.defaultUncertaintyPercent
+            .toString(),
         'buffer_percent': AppConstants.defaultBufferPercent.toString(),
         'formula_version': AppConstants.formulaVersion,
       };

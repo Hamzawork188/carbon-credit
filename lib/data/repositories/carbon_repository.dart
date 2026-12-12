@@ -44,15 +44,20 @@ class CarbonRepository {
   Future<CarbonParameters> getCarbonParameters() async {
     final map = await getAllSettings();
     return CarbonParameters(
-      rootShootRatio: double.tryParse(map['root_shoot_ratio'] ?? '') ??
+      rootShootRatio:
+          double.tryParse(map['root_shoot_ratio'] ?? '') ??
           AppConstants.defaultRootShootRatio,
-      carbonFraction: double.tryParse(map['carbon_fraction'] ?? '') ??
+      carbonFraction:
+          double.tryParse(map['carbon_fraction'] ?? '') ??
           AppConstants.defaultCarbonFraction,
-      co2Factor: double.tryParse(map['co2_factor'] ?? '') ??
+      co2Factor:
+          double.tryParse(map['co2_factor'] ?? '') ??
           AppConstants.co2ToCarbonFactor,
-      uncertaintyPercent: double.tryParse(map['uncertainty_percent'] ?? '') ??
+      uncertaintyPercent:
+          double.tryParse(map['uncertainty_percent'] ?? '') ??
           AppConstants.defaultUncertaintyPercent,
-      bufferPercent: double.tryParse(map['buffer_percent'] ?? '') ??
+      bufferPercent:
+          double.tryParse(map['buffer_percent'] ?? '') ??
           AppConstants.defaultBufferPercent,
       formulaVersion: map['formula_version'] ?? AppConstants.formulaVersion,
     );
@@ -64,7 +69,9 @@ class CarbonRepository {
     required String actorId,
   }) async {
     final now = DateTime.now().toUtc();
-    await db.into(db.settings).insertOnConflictUpdate(
+    await db
+        .into(db.settings)
+        .insertOnConflictUpdate(
           SettingsCompanion.insert(
             key: key,
             value: value,
@@ -115,11 +122,13 @@ class CarbonRepository {
     required String actorId,
   }) async {
     final now = DateTime.now().toUtc();
-    final existing = await (db.select(db.speciesTable)
-          ..where((t) => t.id.equals(id)))
-        .getSingleOrNull();
+    final existing = await (db.select(
+      db.speciesTable,
+    )..where((t) => t.id.equals(id))).getSingleOrNull();
 
-    await db.into(db.speciesTable).insertOnConflictUpdate(
+    await db
+        .into(db.speciesTable)
+        .insertOnConflictUpdate(
           SpeciesTableCompanion.insert(
             id: id,
             commonName: commonName,
@@ -135,14 +144,17 @@ class CarbonRepository {
         );
 
     if (growthIncrementCmPerYear != null) {
-      final existingRate = await (db.select(db.growthRates)
-            ..where((t) => t.speciesId.equals(id)))
-          .getSingleOrNull();
-      await db.into(db.growthRates).insertOnConflictUpdate(
+      final existingRate = await (db.select(
+        db.growthRates,
+      )..where((t) => t.speciesId.equals(id))).getSingleOrNull();
+      await db
+          .into(db.growthRates)
+          .insertOnConflictUpdate(
             GrowthRatesCompanion.insert(
               speciesId: id,
               dbhIncrementCmPerYear: growthIncrementCmPerYear,
-              source: growthSource ??
+              source:
+                  growthSource ??
                   existingRate?.source ??
                   'Edited by Society Admin',
               isAssumption: const Value(false),
@@ -167,13 +179,9 @@ class CarbonRepository {
   // ===========================================================================
 
   Future<User?> getUserById(String id) {
-    return (db.select(db.users)..where((t) => t.id.equals(id)))
-        .getSingleOrNull();
-  }
-
-  Future<User?> getFirstLocalUser() async {
-    final rows = await db.select(db.users).get();
-    return rows.isEmpty ? null : rows.first;
+    return (db.select(
+      db.users,
+    )..where((t) => t.id.equals(id))).getSingleOrNull();
   }
 
   /// Returns every local account that matches [contact] as an email, phone or
@@ -189,7 +197,8 @@ class CarbonRepository {
                 t.username.lower().equals(normalized),
           )
           ..orderBy([
-            (t) => OrderingTerm(expression: t.updatedAt, mode: OrderingMode.desc),
+            (t) =>
+                OrderingTerm(expression: t.updatedAt, mode: OrderingMode.desc),
           ]))
         .get();
   }
@@ -213,11 +222,13 @@ class CarbonRepository {
     UserAccountStatus? status,
     bool? emailVerified,
     String? organizationName,
+    String? businessType,
     BuyerType? buyerType,
     String? country,
     String? address,
     String? contactPerson,
     bool? buyerVerified,
+    bool? registrationCompleted,
     bool? testingIdentityUnverified,
     String? passwordHash,
   }) async {
@@ -226,7 +237,9 @@ class CarbonRepository {
     final companion = UsersCompanion.insert(
       id: id,
       name: name,
-      username: Value(username?.trim().toLowerCase() ?? existing?.username ?? ''),
+      username: Value(
+        username?.trim().toLowerCase() ?? existing?.username ?? '',
+      ),
       emailOrPhone: emailOrPhone.trim(),
       phone: Value(phone ?? existing?.phone ?? ''),
       role: Value(role.dbValue),
@@ -240,7 +253,10 @@ class CarbonRepository {
             .dbValue,
       ),
       emailVerified: Value(emailVerified ?? existing?.emailVerified ?? false),
-      organizationName: Value(organizationName ?? existing?.organizationName ?? ''),
+      organizationName: Value(
+        organizationName ?? existing?.organizationName ?? '',
+      ),
+      businessType: Value(businessType ?? existing?.businessType ?? ''),
       buyerType: Value(
         (buyerType ??
                 (existing != null
@@ -252,8 +268,13 @@ class CarbonRepository {
       address: Value(address ?? existing?.address ?? ''),
       contactPerson: Value(contactPerson ?? existing?.contactPerson ?? ''),
       buyerVerified: Value(buyerVerified ?? existing?.buyerVerified ?? false),
+      registrationCompleted: Value(
+        registrationCompleted ?? existing?.registrationCompleted ?? true,
+      ),
       testingIdentityUnverified: Value(
-        testingIdentityUnverified ?? existing?.testingIdentityUnverified ?? false,
+        testingIdentityUnverified ??
+            existing?.testingIdentityUnverified ??
+            false,
       ),
       passwordHash: Value(passwordHash ?? existing?.passwordHash ?? ''),
       createdAt: existing?.createdAt ?? now,
@@ -271,14 +292,15 @@ class CarbonRepository {
     required String actorId,
   }) async {
     final actor = await getUserById(actorId);
-    if (actor == null ||
-        UserRole.fromDb(actor.role) != UserRole.superAdmin) {
+    if (actor == null || UserRole.fromDb(actor.role) != UserRole.superAdmin) {
       throw StateError('Only Super Admin can create a pool.');
     }
 
     final now = DateTime.now().toUtc();
     final id = _uuid.v4();
-    await db.into(db.pools).insert(
+    await db
+        .into(db.pools)
+        .insert(
           PoolsCompanion.insert(
             id: id,
             name: name.trim(),
@@ -298,13 +320,15 @@ class CarbonRepository {
       details: {'name': name, 'region': region, 'country': country},
     );
 
-    return (await (db.select(db.pools)..where((t) => t.id.equals(id)))
-        .getSingle());
+    return (await (db.select(
+      db.pools,
+    )..where((t) => t.id.equals(id))).getSingle());
   }
 
   Future<Pool?> getPool(String id) {
-    return (db.select(db.pools)..where((t) => t.id.equals(id)))
-        .getSingleOrNull();
+    return (db.select(
+      db.pools,
+    )..where((t) => t.id.equals(id))).getSingleOrNull();
   }
 
   Future<List<Pool>> getAllPools() => db.select(db.pools).get();
@@ -322,8 +346,7 @@ class CarbonRepository {
     required String actorId,
   }) async {
     final actor = await getUserById(actorId);
-    if (actor == null ||
-        UserRole.fromDb(actor.role) != UserRole.superAdmin) {
+    if (actor == null || UserRole.fromDb(actor.role) != UserRole.superAdmin) {
       throw StateError('Only Super Admin can assign groups to pools.');
     }
     await (db.update(db.societies)..where((t) => t.id.equals(societyId))).write(
@@ -348,8 +371,7 @@ class CarbonRepository {
     required String actorId,
   }) async {
     final actor = await getUserById(actorId);
-    if (actor == null ||
-        UserRole.fromDb(actor.role) != UserRole.superAdmin) {
+    if (actor == null || UserRole.fromDb(actor.role) != UserRole.superAdmin) {
       throw StateError('Only Super Admin can assign groups to pools.');
     }
     if (societyIds.isEmpty) return;
@@ -379,15 +401,16 @@ class CarbonRepository {
     required String actorId,
   }) async {
     final actor = await getUserById(actorId);
-    if (actor == null ||
-        UserRole.fromDb(actor.role) != UserRole.superAdmin) {
+    if (actor == null || UserRole.fromDb(actor.role) != UserRole.superAdmin) {
       throw StateError('Only Super Admin can create a society.');
     }
 
     final now = DateTime.now().toUtc();
     final id = _uuid.v4();
     final code = (inviteCode ?? _generateInviteCode(name)).toUpperCase();
-    await db.into(db.societies).insert(
+    await db
+        .into(db.societies)
+        .insert(
           SocietiesCompanion.insert(
             id: id,
             poolId: Value(poolId),
@@ -410,23 +433,27 @@ class CarbonRepository {
       details: {'name': name, 'inviteCode': code},
     );
 
-    return (await (db.select(db.societies)..where((t) => t.id.equals(id)))
-        .getSingle());
+    return (await (db.select(
+      db.societies,
+    )..where((t) => t.id.equals(id))).getSingle());
   }
 
   Future<Society?> findSocietyByInviteCode(String inviteCode) {
     final normalized = inviteCode.trim().toUpperCase();
-    return (db.select(db.societies)
-          ..where((t) => t.inviteCode.equals(normalized)))
-        .getSingleOrNull();
+    return (db.select(
+      db.societies,
+    )..where((t) => t.inviteCode.equals(normalized))).getSingleOrNull();
   }
 
-  Future<Society?> getSociety(String id) {
-    return (db.select(db.societies)..where((t) => t.id.equals(id)))
-        .getSingleOrNull();
+  Future<Society?> getSociety(String id) async {
+    final row = await (db.select(
+      db.societies,
+    )..where((t) => t.id.equals(id))).getSingleOrNull();
+    return row != null && row.deletedAt == null ? row : null;
   }
 
-  Future<List<Society>> getAllSocieties() => db.select(db.societies).get();
+  Future<List<Society>> getAllSocieties() =>
+      (db.select(db.societies)..where((t) => t.deletedAt.isNull())).get();
 
   Future<void> joinSociety({
     required String userId,
@@ -470,8 +497,8 @@ class CarbonRepository {
         !AuthorizationService.canSubmitHouseApplication(actorRole)) {
       throw StateError('${actorRole.label} cannot submit house applications.');
     }
-    final effectiveVerification = (actorRole != null &&
-            !AuthorizationService.canApproveHouse(actorRole))
+    final effectiveVerification =
+        (actorRole != null && !AuthorizationService.canApproveHouse(actorRole))
         ? HouseVerificationStatus.pending
         : verificationStatus;
 
@@ -492,7 +519,9 @@ class CarbonRepository {
 
     final now = DateTime.now().toUtc();
     final id = _uuid.v4();
-    await db.into(db.houses).insert(
+    await db
+        .into(db.houses)
+        .insert(
           HousesCompanion.insert(
             id: id,
             societyId: societyId,
@@ -511,11 +540,14 @@ class CarbonRepository {
             synced: const Value(false),
           ),
         );
-    if (linkCreator && effectiveVerification == HouseVerificationStatus.approved) {
+    if (linkCreator &&
+        effectiveVerification == HouseVerificationStatus.approved) {
       await linkUserToHouse(houseId: id, userId: userId);
     }
     if (effectiveVerification == HouseVerificationStatus.pending) {
-      await db.into(db.notifications).insert(
+      await db
+          .into(db.notifications)
+          .insert(
             NotificationsCompanion.insert(
               id: _uuid.v4(),
               userId: Value(userId),
@@ -529,15 +561,19 @@ class CarbonRepository {
               synced: const Value(false),
             ),
           );
-      final admins = await (db.select(db.users)
-            ..where((u) =>
-                u.societyId.equals(societyId) &
-                u.role.equals(UserRole.societyAdmin.dbValue) &
-                u.status.equals(UserAccountStatus.active.dbValue)))
-          .get();
+      final admins =
+          await (db.select(db.users)..where(
+                (u) =>
+                    u.societyId.equals(societyId) &
+                    u.role.equals(UserRole.societyAdmin.dbValue) &
+                    u.status.equals(UserAccountStatus.active.dbValue),
+              ))
+              .get();
       for (final admin in admins) {
         if (admin.id == userId) continue;
-        await db.into(db.notifications).insert(
+        await db
+            .into(db.notifications)
+            .insert(
               NotificationsCompanion.insert(
                 id: _uuid.v4(),
                 userId: Value(admin.id),
@@ -564,8 +600,9 @@ class CarbonRepository {
         'verificationStatus': effectiveVerification.dbValue,
       },
     );
-    return (await (db.select(db.houses)..where((t) => t.id.equals(id)))
-        .getSingle());
+    return (await (db.select(
+      db.houses,
+    )..where((t) => t.id.equals(id))).getSingle());
   }
 
   Future<void> linkUserToHouse({
@@ -573,7 +610,9 @@ class CarbonRepository {
     required String userId,
   }) async {
     final now = DateTime.now().toUtc();
-    await db.into(db.houseMembers).insertOnConflictUpdate(
+    await db
+        .into(db.houseMembers)
+        .insertOnConflictUpdate(
           HouseMembersCompanion.insert(
             houseId: houseId,
             userId: userId,
@@ -586,7 +625,7 @@ class CarbonRepository {
 
   Future<List<House>> getHousesInSociety(String societyId) {
     return (db.select(db.houses)
-          ..where((t) => t.societyId.equals(societyId))
+          ..where((t) => t.societyId.equals(societyId) & t.deletedAt.isNull())
           ..orderBy([
             (t) => OrderingTerm.asc(t.block),
             (t) => OrderingTerm.asc(t.houseNo),
@@ -595,15 +634,16 @@ class CarbonRepository {
   }
 
   Future<List<House>> getHousesForUser(String userId, String societyId) async {
-    final memberRows = await (db.select(db.houseMembers)
-          ..where((t) => t.userId.equals(userId)))
-        .get();
+    final memberRows = await (db.select(
+      db.houseMembers,
+    )..where((t) => t.userId.equals(userId))).get();
     final houseIds = memberRows.map((e) => e.houseId).toSet();
 
     return (db.select(db.houses)
           ..where(
             (t) =>
                 t.societyId.equals(societyId) &
+                t.deletedAt.isNull() &
                 (t.createdBy.equals(userId) |
                     (houseIds.isEmpty
                         ? const Constant(false)
@@ -650,20 +690,23 @@ class CarbonRepository {
     final effectiveVerifiedBy = verifiedBy;
 
     // Enforce separation: public trees attach to society/park, private trees to house.
-    final effectiveHouseId =
-        ownershipType == TreeOwnershipType.publicSociety ? null : houseId;
+    final effectiveHouseId = ownershipType == TreeOwnershipType.publicSociety
+        ? null
+        : houseId;
 
     final now = DateTime.now().toUtc();
     final id = _uuid.v4();
     String? resolvedSocietyId = societyId;
     if (resolvedSocietyId == null && effectiveHouseId != null) {
-      final house = await (db.select(db.houses)
-            ..where((h) => h.id.equals(effectiveHouseId)))
-          .getSingleOrNull();
+      final house = await (db.select(
+        db.houses,
+      )..where((h) => h.id.equals(effectiveHouseId))).getSingleOrNull();
       resolvedSocietyId = house?.societyId;
     }
 
-    await db.into(db.trees).insert(
+    await db
+        .into(db.trees)
+        .insert(
           TreesCompanion.insert(
             id: id,
             societyId: Value(resolvedSocietyId),
@@ -695,10 +738,15 @@ class CarbonRepository {
       action: 'create_tree',
       entity: 'tree',
       entityId: id,
-      details: {'label': label, 'speciesId': speciesId, 'ownership': ownershipType.dbValue},
+      details: {
+        'label': label,
+        'speciesId': speciesId,
+        'ownership': ownershipType.dbValue,
+      },
     );
-    return (await (db.select(db.trees)..where((t) => t.id.equals(id)))
-        .getSingle());
+    return (await (db.select(
+      db.trees,
+    )..where((t) => t.id.equals(id))).getSingle());
   }
 
   Future<void> updateTree({
@@ -724,9 +772,12 @@ class CarbonRepository {
     // Protect verified trees from direct resident edits to core verified metadata.
     final actor = await getUserById(actorId);
     final actorRole = actor != null ? UserRole.fromDb(actor.role) : null;
-    if (existing.verificationStatus == TreeVerificationStatus.verified.dbValue &&
+    if (existing.verificationStatus ==
+            TreeVerificationStatus.verified.dbValue &&
         actorRole == UserRole.resident &&
-        (speciesId != null || plantedYear != null || isUnsupportedForm != null)) {
+        (speciesId != null ||
+            plantedYear != null ||
+            isUnsupportedForm != null)) {
       throw StateError(
         'Residents cannot modify verified tree records directly. Submit a request or complaint instead.',
       );
@@ -750,7 +801,9 @@ class CarbonRepository {
         verificationStatus: verificationStatus != null
             ? Value(verificationStatus.dbValue)
             : const Value.absent(),
-        verifiedBy: verifiedBy != null ? Value(verifiedBy) : const Value.absent(),
+        verifiedBy: verifiedBy != null
+            ? Value(verifiedBy)
+            : const Value.absent(),
         isUnsupportedForm: isUnsupportedForm != null
             ? Value(isUnsupportedForm)
             : const Value.absent(),
@@ -788,8 +841,9 @@ class CarbonRepository {
   }
 
   Future<Tree?> getTree(String treeId) {
-    return (db.select(db.trees)..where((t) => t.id.equals(treeId)))
-        .getSingleOrNull();
+    return (db.select(
+      db.trees,
+    )..where((t) => t.id.equals(treeId))).getSingleOrNull();
   }
 
   Future<List<Tree>> getTreesForHouse(
@@ -823,7 +877,8 @@ class CarbonRepository {
     final actor = await getUserById(createdBy);
     if (actor != null &&
         !AuthorizationService.canRecordOfficialMeasurement(
-            UserRole.fromDb(actor.role))) {
+          UserRole.fromDb(actor.role),
+        )) {
       throw StateError(
         'Only Environmental Officers or Admins can record official measurements.',
       );
@@ -838,9 +893,9 @@ class CarbonRepository {
       throw StateError('Residents cannot mark measurements as verified.');
     }
 
-    final species = await (db.select(db.speciesTable)
-          ..where((t) => t.id.equals(tree.speciesId)))
-        .getSingleOrNull();
+    final species = await (db.select(
+      db.speciesTable,
+    )..where((t) => t.id.equals(tree.speciesId))).getSingleOrNull();
     final params = await getCarbonParameters();
     final calculator = CarbonCalculator(parameters: params);
     final calc = calculator.calculateFromCircumference(
@@ -851,7 +906,9 @@ class CarbonRepository {
 
     final now = DateTime.now().toUtc();
     final id = _uuid.v4();
-    await db.into(db.measurements).insert(
+    await db
+        .into(db.measurements)
+        .insert(
           MeasurementsCompanion.insert(
             id: id,
             treeId: treeId,
@@ -893,8 +950,9 @@ class CarbonRepository {
       },
     );
 
-    return (await (db.select(db.measurements)..where((t) => t.id.equals(id)))
-        .getSingle());
+    return (await (db.select(
+      db.measurements,
+    )..where((t) => t.id.equals(id))).getSingle());
   }
 
   Future<List<Measurement>> getMeasurementsForTree(String treeId) {
@@ -910,9 +968,9 @@ class CarbonRepository {
     String? reason,
     required String actorId,
   }) async {
-    await (db.update(db.measurements)
-          ..where((t) => t.id.equals(measurementId)))
-        .write(
+    await (db.update(
+      db.measurements,
+    )..where((t) => t.id.equals(measurementId))).write(
       MeasurementsCompanion(
         flag: Value(flag.dbValue),
         flagReason: Value(reason?.trim()),
@@ -985,10 +1043,12 @@ class CarbonRepository {
         )
         .toList();
 
-    final validMeasurements =
-        summaryItems.where((m) => !m.flag.isExcludedFromTotals).toList();
-    final latestValid =
-        validMeasurements.isEmpty ? null : validMeasurements.first;
+    final validMeasurements = summaryItems
+        .where((m) => !m.flag.isExcludedFromTotals)
+        .toList();
+    final latestValid = validMeasurements.isEmpty
+        ? null
+        : validMeasurements.first;
 
     final species = speciesMap[tree.speciesId];
     final calculator = CarbonCalculator(parameters: params);
@@ -1010,7 +1070,8 @@ class CarbonRepository {
 
     final status = TreeStatus.fromDb(tree.status);
     final now = DateTime.now().toUtc();
-    final needsRemeasurement = status == TreeStatus.alive &&
+    final needsRemeasurement =
+        status == TreeStatus.alive &&
         (latestValid == null ||
             now.difference(latestValid.measuredAt).inDays >= 330);
 
@@ -1026,8 +1087,9 @@ class CarbonRepository {
       ownershipType: TreeOwnershipType.fromDb(tree.ownershipType),
       status: status,
       healthStatus: TreeHealthStatus.fromDb(tree.healthStatus),
-      verificationStatus:
-          TreeVerificationStatus.fromDb(tree.verificationStatus),
+      verificationStatus: TreeVerificationStatus.fromDb(
+        tree.verificationStatus,
+      ),
       verifiedBy: tree.verifiedBy,
       estimatedAgeYears: tree.estimatedAgeYears,
       isUnsupportedForm: tree.isUnsupportedForm,
@@ -1035,8 +1097,9 @@ class CarbonRepository {
       allMeasurements: summaryItems,
       annualFlux: flux,
       needsRemeasurement: needsRemeasurement,
-      hasFlaggedMeasurements:
-          summaryItems.any((m) => m.flag != MeasurementFlag.none),
+      hasFlaggedMeasurements: summaryItems.any(
+        (m) => m.flag != MeasurementFlag.none,
+      ),
       plantedYear: tree.plantedYear,
       lat: tree.lat,
       lng: tree.lng,
@@ -1046,9 +1109,9 @@ class CarbonRepository {
   }
 
   Future<HouseSummary> getHouseSummary(String houseId) async {
-    final house = await (db.select(db.houses)
-          ..where((t) => t.id.equals(houseId)))
-        .getSingle();
+    final house = await (db.select(
+      db.houses,
+    )..where((t) => t.id.equals(houseId))).getSingle();
     final params = await getCarbonParameters();
     final speciesList = await getSpecies(activeOnly: false);
     final speciesMap = {for (final s in speciesList) s.id: s};
@@ -1058,9 +1121,9 @@ class CarbonRepository {
     final treeIds = trees.map((t) => t.id).toList();
     final allMeasurements = treeIds.isEmpty
         ? <Measurement>[]
-        : await (db.select(db.measurements)
-              ..where((m) => m.treeId.isIn(treeIds)))
-            .get();
+        : await (db.select(
+            db.measurements,
+          )..where((m) => m.treeId.isIn(treeIds))).get();
 
     final measurementsByTree = <String, List<Measurement>>{};
     for (final m in allMeasurements) {
@@ -1097,8 +1160,9 @@ class CarbonRepository {
       ownerName: house.ownerName,
       type: UnitType.fromDb(house.type),
       ownershipStatus: PropertyOwnershipStatus.fromDb(house.ownershipStatus),
-      verificationStatus:
-          HouseVerificationStatus.fromDb(house.verificationStatus),
+      verificationStatus: HouseVerificationStatus.fromDb(
+        house.verificationStatus,
+      ),
       rejectionReason: house.rejectionReason,
       testingIdentitySkipped: house.testingIdentitySkipped,
       trees: treeSummaries,
@@ -1118,21 +1182,27 @@ class CarbonRepository {
 
     final allHouses = await getHousesInSociety(societyId);
     final houses = allHouses
-        .where((h) =>
-            h.verificationStatus == HouseVerificationStatus.approved.dbValue)
+        .where(
+          (h) =>
+              h.verificationStatus == HouseVerificationStatus.approved.dbValue,
+        )
         .toList();
     final houseIds = houses.map((h) => h.id).toList();
 
-    final trees = await (db.select(db.trees)
-          ..where((t) => (t.societyId.equals(societyId) | t.houseId.isIn(houseIds)) & t.deletedAt.isNull()))
-        .get();
+    final trees =
+        await (db.select(db.trees)..where(
+              (t) =>
+                  (t.societyId.equals(societyId) | t.houseId.isIn(houseIds)) &
+                  t.deletedAt.isNull(),
+            ))
+            .get();
     final treeIds = trees.map((t) => t.id).toList();
 
     final allMeasurements = treeIds.isEmpty
         ? <Measurement>[]
-        : await (db.select(db.measurements)
-              ..where((m) => m.treeId.isIn(treeIds)))
-            .get();
+        : await (db.select(
+            db.measurements,
+          )..where((m) => m.treeId.isIn(treeIds))).get();
 
     final measurementsByTree = <String, List<Measurement>>{};
     for (final m in allMeasurements) {
@@ -1154,19 +1224,14 @@ class CarbonRepository {
         growthMap: growthMap,
       );
       final treeHouseId = tree.houseId;
-      if (treeHouseId != null &&
-          houses.any((h) => h.id == treeHouseId)) {
+      if (treeHouseId != null && houses.any((h) => h.id == treeHouseId)) {
         treesByHouse.putIfAbsent(treeHouseId, () => []).add(summary);
       } else {
         publicTrees.add(summary);
       }
 
       if (summary.status == TreeStatus.alive) {
-        speciesMix.update(
-          summary.speciesName,
-          (v) => v + 1,
-          ifAbsent: () => 1,
-        );
+        speciesMix.update(summary.speciesName, (v) => v + 1, ifAbsent: () => 1);
       }
       if (summary.needsRemeasurement) {
         remeasure.add(summary);
@@ -1177,40 +1242,48 @@ class CarbonRepository {
     }
 
     final houseSummaries = houses
-        .map(
-          (h) => _aggregateHouse(
-            h,
-            treesByHouse[h.id] ?? const [],
-            params,
-          ),
-        )
+        .map((h) => _aggregateHouse(h, treesByHouse[h.id] ?? const [], params))
         .toList();
 
-    final emissions = await (db.select(db.emissionRecords)
-          ..where((e) => e.societyId.equals(societyId)))
-        .get();
-    final annualEmissionsKg =
-        emissions.fold<double>(0, (sum, e) => sum + e.co2eKg);
+    final emissions = await (db.select(
+      db.emissionRecords,
+    )..where((e) => e.societyId.equals(societyId))).get();
+    final annualEmissionsKg = emissions.fold<double>(
+      0,
+      (sum, e) => sum + e.co2eKg,
+    );
 
-    final pendingReqRows = await (db.select(db.treeRequests)
-          ..where((r) =>
-              r.societyId.equals(societyId) &
-              r.status.isIn(['pending', 'needs_info', 'inspection_scheduled'])))
-        .get();
-    final openCompRows = await (db.select(db.complaints)
-          ..where((c) =>
-              c.societyId.equals(societyId) &
-              c.status.isIn(['open', 'in_review'])))
-        .get();
+    final pendingReqRows =
+        await (db.select(db.treeRequests)..where(
+              (r) =>
+                  r.societyId.equals(societyId) &
+                  r.status.isIn([
+                    'pending',
+                    'needs_info',
+                    'inspection_scheduled',
+                  ]),
+            ))
+            .get();
+    final openCompRows =
+        await (db.select(db.complaints)..where(
+              (c) =>
+                  c.societyId.equals(societyId) &
+                  c.status.isIn(['open', 'in_review']),
+            ))
+            .get();
     final publicCount = trees
-        .where((t) =>
-            t.status == TreeStatus.alive.dbValue &&
-            t.ownershipType == TreeOwnershipType.publicSociety.dbValue)
+        .where(
+          (t) =>
+              t.status == TreeStatus.alive.dbValue &&
+              t.ownershipType == TreeOwnershipType.publicSociety.dbValue,
+        )
         .length;
     final privateCount = trees
-        .where((t) =>
-            t.status == TreeStatus.alive.dbValue &&
-            t.ownershipType == TreeOwnershipType.privateResident.dbValue)
+        .where(
+          (t) =>
+              t.status == TreeStatus.alive.dbValue &&
+              t.ownershipType == TreeOwnershipType.privateResident.dbValue,
+        )
         .length;
 
     return CarbonAggregation.aggregateGroup(
@@ -1262,27 +1335,35 @@ class CarbonRepository {
     final houses = await getHousesInSociety(societyId);
     final houseMap = {for (final h in houses) h.id: h};
 
-    final trees = await (db.select(db.trees)
-          ..where((t) =>
-              (t.societyId.equals(societyId) | t.houseId.isIn(houseMap.keys.toList())) & t.deletedAt.isNull()))
-        .get();
+    final trees =
+        await (db.select(db.trees)..where(
+              (t) =>
+                  (t.societyId.equals(societyId) |
+                      t.houseId.isIn(houseMap.keys.toList())) &
+                  t.deletedAt.isNull(),
+            ))
+            .get();
     final treeMap = {for (final t in trees) t.id: t};
     if (treeMap.isEmpty) return [];
 
     final speciesList = await getSpecies(activeOnly: false);
     final speciesMap = {for (final s in speciesList) s.id: s};
 
-    final flagged = await (db.select(db.measurements)
-          ..where((m) =>
-              m.treeId.isIn(treeMap.keys.toList()) &
-              m.flag.isNotValue(MeasurementFlag.none.dbValue))
-          ..orderBy([(m) => OrderingTerm.desc(m.updatedAt)]))
-        .get();
+    final flagged =
+        await (db.select(db.measurements)
+              ..where(
+                (m) =>
+                    m.treeId.isIn(treeMap.keys.toList()) &
+                    m.flag.isNotValue(MeasurementFlag.none.dbValue),
+              )
+              ..orderBy([(m) => OrderingTerm.desc(m.updatedAt)]))
+            .get();
 
     return flagged.map((m) {
       final tree = treeMap[m.treeId]!;
       final treeHouseId = tree.houseId;
-      final house = (treeHouseId != null ? houseMap[treeHouseId] : null) ??
+      final house =
+          (treeHouseId != null ? houseMap[treeHouseId] : null) ??
           House(
             id: 'public',
             societyId: societyId,
@@ -1323,7 +1404,9 @@ class CarbonRepository {
   }) async {
     final now = DateTime.now().toUtc();
     final id = _uuid.v4();
-    await db.into(db.reports).insert(
+    await db
+        .into(db.reports)
+        .insert(
           ReportsCompanion.insert(
             id: id,
             scope: scope,
@@ -1343,8 +1426,9 @@ class CarbonRepository {
       entityId: id,
       details: {'scope': scope, 'scopeId': scopeId, 'fileUrl': fileUrl},
     );
-    return (await (db.select(db.reports)..where((t) => t.id.equals(id)))
-        .getSingle());
+    return (await (db.select(
+      db.reports,
+    )..where((t) => t.id.equals(id))).getSingle());
   }
 
   Future<List<Report>> getRecentReports({int limit = 20}) {
@@ -1354,22 +1438,56 @@ class CarbonRepository {
         .get();
   }
 
+  /// Clears cached operational data on sign-out / account switch so a different
+  /// user on the same device never sees the previous user's rows. Reference
+  /// catalogues (species, growth rates, settings) are kept.
+  Future<void> clearSessionCache() async {
+    await db.transaction(() async {
+      await db.delete(db.treeCareLogs).go();
+      await db.delete(db.treeAdoptions).go();
+      await db.delete(db.houseMembers).go();
+      await db.delete(db.measurements).go();
+      await db.delete(db.treeInspections).go();
+      await db.delete(db.carbonCalculations).go();
+      await db.delete(db.trees).go();
+      await db.delete(db.treeRequests).go();
+      await db.delete(db.houses).go();
+      await db.delete(db.residentProfiles).go();
+      await db.delete(db.plantationCampaigns).go();
+      await db.delete(db.emissionRecords).go();
+      await db.delete(db.projectMonitorings).go();
+      await db.delete(db.verificationRecords).go();
+      await db.delete(db.carbonCredits).go();
+      await db.delete(db.carbonProjects).go();
+      await db.delete(db.marketplaceListings).go();
+      await db.delete(db.purchases).go();
+      await db.delete(db.creditTransactions).go();
+      await db.delete(db.creditRetirements).go();
+      await db.delete(db.notifications).go();
+      await db.delete(db.documents).go();
+      await db.delete(db.complaints).go();
+      await db.delete(db.reports).go();
+      await db.delete(db.auditLogs).go();
+      await db.delete(db.users).go();
+    });
+  }
+
   /// Section 13 Privacy: allow user to delete their personal data / measurements.
   Future<void> deleteUserData(String userId) async {
     await db.transaction(() async {
-      final userTrees = await (db.select(db.trees)
-            ..where((t) => t.createdBy.equals(userId)))
-          .get();
+      final userTrees = await (db.select(
+        db.trees,
+      )..where((t) => t.createdBy.equals(userId))).get();
       final treeIds = userTrees.map((t) => t.id).toList();
       if (treeIds.isNotEmpty) {
-        await (db.delete(db.measurements)
-              ..where((m) => m.treeId.isIn(treeIds)))
-            .go();
+        await (db.delete(
+          db.measurements,
+        )..where((m) => m.treeId.isIn(treeIds))).go();
         await (db.delete(db.trees)..where((t) => t.id.isIn(treeIds))).go();
       }
-      await (db.delete(db.houseMembers)
-            ..where((hm) => hm.userId.equals(userId)))
-          .go();
+      await (db.delete(
+        db.houseMembers,
+      )..where((hm) => hm.userId.equals(userId))).go();
       await (db.delete(db.users)..where((u) => u.id.equals(userId))).go();
     });
   }
@@ -1380,14 +1498,13 @@ class CarbonRepository {
     required String entity,
     required String entityId,
     Map<String, dynamic>? details,
-  }) =>
-      _logAudit(
-        userId: userId,
-        action: action,
-        entity: entity,
-        entityId: entityId,
-        details: details,
-      );
+  }) => _logAudit(
+    userId: userId,
+    action: action,
+    entity: entity,
+    entityId: entityId,
+    details: details,
+  );
 
   Future<void> _logAudit({
     required String userId,
@@ -1396,7 +1513,9 @@ class CarbonRepository {
     required String entityId,
     Map<String, dynamic>? details,
   }) async {
-    await db.into(db.auditLogs).insert(
+    await db
+        .into(db.auditLogs)
+        .insert(
           AuditLogsCompanion.insert(
             id: _uuid.v4(),
             userId: userId,

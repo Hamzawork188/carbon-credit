@@ -16,6 +16,7 @@ import '../../domain/models/domain_enums.dart';
 import '../../domain/services/carbon_calculator.dart';
 import '../../domain/services/measurement_validator.dart';
 import '../providers/app_providers.dart';
+import 'guided_measure_screen.dart';
 
 /// Measure Tree screen (FR-11, FR-12, FR-13, FR-14, FR-15, FR-16).
 /// Includes V2 sensor-based Height Angle Tool: H = d * tan(theta) + eye_height.
@@ -56,6 +57,29 @@ class _MeasureTreeScreenState extends ConsumerState<MeasureTreeScreen> {
         _method = MeasurementMethod.angle;
       });
     }
+  }
+
+  Future<void> _openGuidedCamera() async {
+    final result = await Navigator.of(context).push<GuidedMeasureResult>(
+      MaterialPageRoute(builder: (_) => const GuidedMeasureScreen()),
+    );
+    if (result == null || !mounted) return;
+    setState(() {
+      _circCtrl.text = result.circumferenceCm.toStringAsFixed(1);
+      _heightCtrl.text = result.heightM.toStringAsFixed(2);
+      _method = MeasurementMethod.guided;
+      _photoPath = result.basePhotoPath ?? _photoPath;
+      if (result.lat != null) {
+        _lat = result.lat;
+        _lng = result.lng;
+      }
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+            'Guided estimate applied — values are Estimated, verify with a tape.'),
+      ),
+    );
   }
 
   Future<void> _captureGps() async {
@@ -186,7 +210,7 @@ class _MeasureTreeScreenState extends ConsumerState<MeasureTreeScreen> {
             children: [
               Card(
                 child: ListTile(
-                  leading: const Icon(Icons.park, color: AppTheme.forestPrimary),
+                  leading: Icon(Icons.park, color: AppTheme.accentOf(context)),
                   title: Text('${tree.label} • ${tree.speciesName}'),
                   subtitle: Text(
                     prevItem == null
@@ -251,6 +275,7 @@ class _MeasureTreeScreenState extends ConsumerState<MeasureTreeScreen> {
                           MeasurementMethod.tape,
                           MeasurementMethod.manual,
                           MeasurementMethod.angle,
+                          MeasurementMethod.guided,
                         ]
                             .map(
                               (m) => DropdownMenuItem(
@@ -283,6 +308,11 @@ class _MeasureTreeScreenState extends ConsumerState<MeasureTreeScreen> {
                             icon: const Icon(Icons.my_location),
                             label: Text(_lat == null ? 'Tag GPS' : 'GPS Tagged'),
                           ),
+                          OutlinedButton.icon(
+                            onPressed: _openGuidedCamera,
+                            icon: const Icon(Icons.videocam_outlined),
+                            label: const Text('Guided Camera'),
+                          ),
                         ],
                       ),
                     ],
@@ -294,8 +324,8 @@ class _MeasureTreeScreenState extends ConsumerState<MeasureTreeScreen> {
                 ...validation.issues.map(
                   (issue) => Card(
                     color: issue.severity == ValidationSeverity.error
-                        ? Colors.red.shade50
-                        : Colors.amber.shade50,
+                        ? AppTheme.softTint(context, Colors.red.shade50)
+                        : AppTheme.softTint(context, Colors.amber.shade50),
                     child: ListTile(
                       leading: Icon(
                         issue.severity == ValidationSeverity.error
@@ -313,7 +343,7 @@ class _MeasureTreeScreenState extends ConsumerState<MeasureTreeScreen> {
               if (preview != null) ...[
                 const SizedBox(height: 8),
                 Card(
-                  color: Colors.green.shade50,
+                  color: AppTheme.softTint(context, Colors.green.shade50),
                   child: Padding(
                     padding: const EdgeInsets.all(16),
                     child: Column(
@@ -324,7 +354,7 @@ class _MeasureTreeScreenState extends ConsumerState<MeasureTreeScreen> {
                           style:
                               Theme.of(context).textTheme.titleMedium?.copyWith(
                                     fontWeight: FontWeight.bold,
-                                    color: AppTheme.forestPrimary,
+                                    color: AppTheme.accentOf(context),
                                   ),
                         ),
                         const SizedBox(height: 8),
@@ -488,7 +518,7 @@ class _HeightAngleDialogState extends State<_HeightAngleDialog> {
               'Estimated Height: ${_computedHeight.toStringAsFixed(2)} m',
               style: Theme.of(context).textTheme.titleMedium?.copyWith(
                     fontWeight: FontWeight.bold,
-                    color: AppTheme.forestPrimary,
+                    color: AppTheme.accentOf(context),
                   ),
             ),
           ],

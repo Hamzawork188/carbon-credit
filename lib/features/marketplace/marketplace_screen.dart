@@ -5,6 +5,7 @@ import 'package:printing/printing.dart';
 import '../../data/local/app_database.dart';
 import '../../data/repositories/carbon_repository_workflows.dart';
 import '../../domain/models/domain_enums.dart';
+import '../../domain/services/authorization_service.dart';
 import '../providers/app_providers.dart';
 
 /// Carbon Credit Marketplace for Buyers, Society Admins, and Super Admins.
@@ -136,6 +137,7 @@ class _MarketplaceScreenState extends ConsumerState<MarketplaceScreen>
                 FilledButton(
                   onPressed: () async {
                     if (qty <= 0) return;
+                    debugPrint('[marketplace] confirm clicked qty=$qty');
                     try {
                       final repo = ref.read(repositoryProvider);
                       final purchase = await repo.purchaseCredits(
@@ -146,6 +148,7 @@ class _MarketplaceScreenState extends ConsumerState<MarketplaceScreen>
                         retirementReason: reasonCtrl.text,
                         simulatedOutcome: simPayment,
                       );
+                      debugPrint('[marketplace] purchase returned ${purchase.invoiceNumber}');
                       if (retireNow &&
                           simPayment == SimulatedPaymentOutcome.success) {
                         await repo.retirePurchasedCredits(
@@ -167,6 +170,7 @@ class _MarketplaceScreenState extends ConsumerState<MarketplaceScreen>
                         );
                       }
                     } catch (e) {
+                      debugPrint('[marketplace] purchase failed: $e');
                       if (mounted) {
                         ScaffoldMessenger.of(context).showSnackBar(
                           SnackBar(content: Text(e.toString())),
@@ -302,6 +306,12 @@ class _MarketplaceScreenState extends ConsumerState<MarketplaceScreen>
     final societiesAsync = ref.watch(allSocietiesProvider);
     final purchasesAsync = ref.watch(purchasesProvider);
     final retirementsAsync = ref.watch(retirementsProvider);
+    final session = ref.watch(sessionProvider).value;
+    final canBuy = session != null &&
+        AuthorizationService.canPurchaseCredits(
+          session.role,
+          buyerVerified: session.user?.buyerVerified ?? false,
+        );
 
     final projectMap = {
       for (final p in (projectsAsync.value ?? const [])) p.id: p,
@@ -366,11 +376,18 @@ class _MarketplaceScreenState extends ConsumerState<MarketplaceScreen>
                         return Card(
                           child: ListTile(
                             title: Text(p?.title ?? 'Unknown Project'),
-                            subtitle: Text('Price: \$${l.pricePerCreditUsd}/t • Available: ${l.availableCredits}'),
-                            trailing: ElevatedButton(
-                              onPressed: () => _purchaseDialog(l, p),
-                              child: const Text('Buy'),
+                            subtitle: Text(
+                              'Price: \$${l.pricePerCreditUsd}/t • Available: ${l.availableCredits}',
                             ),
+                            trailing: canBuy
+                                ? ElevatedButton(
+                                    onPressed: () => _purchaseDialog(l, p),
+                                    child: const Text('Buy'),
+                                  )
+                                : const Chip(
+                                    avatar: Icon(Icons.lock_outline, size: 16),
+                                    label: Text('Verified buyers only'),
+                                  ),
                           ),
                         );
                       },

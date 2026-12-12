@@ -8,6 +8,7 @@ import '../../data/repositories/carbon_repository_workflows.dart';
 import '../../domain/models/domain_enums.dart';
 import '../providers/app_providers.dart';
 import '../widgets/password_field.dart';
+import 'society_management_screen.dart';
 
 /// Platform-wide Super Admin Dashboard for society approval/suspension,
 /// user activation/role governance, marketplace oversight, and audit logs.
@@ -27,7 +28,7 @@ class _SuperAdminDashboardScreenState
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 3, vsync: this);
+    _tabController = TabController(length: 4, vsync: this);
     // Login warm-up is fire-and-forget. If this console is the first screen
     // after login, run one foreground sync so the overview never renders an
     // empty cache while the background warm-up is still racing it.
@@ -58,7 +59,8 @@ class _SuperAdminDashboardScreenState
   Widget build(BuildContext context) {
     final sessionAsync = ref.watch(sessionProvider);
     return sessionAsync.when(
-      loading: () => const Scaffold(body: Center(child: CircularProgressIndicator())),
+      loading: () =>
+          const Scaffold(body: Center(child: CircularProgressIndicator())),
       error: (e, _) => Scaffold(body: Center(child: Text('Error: $e'))),
       data: (session) {
         if (session.user == null || session.role != UserRole.superAdmin) {
@@ -78,7 +80,8 @@ class _SuperAdminDashboardScreenState
               unselectedLabelColor: Colors.white70,
               indicatorColor: Colors.white,
               tabs: const [
-                Tab(icon: Icon(Icons.public), text: 'Overview & Societies'),
+                Tab(icon: Icon(Icons.public), text: 'Overview'),
+                Tab(icon: Icon(Icons.location_city), text: 'Societies'),
                 Tab(icon: Icon(Icons.manage_accounts), text: 'Users & Roles'),
                 Tab(icon: Icon(Icons.security), text: 'Audit & Security'),
               ],
@@ -88,6 +91,7 @@ class _SuperAdminDashboardScreenState
             controller: _tabController,
             children: const [
               _PlatformOverviewTab(),
+              SocietyManagementScreen(),
               _UsersGovernanceTab(),
               _AuditLogsTab(),
             ],
@@ -102,7 +106,10 @@ class _PlatformOverviewTab extends ConsumerWidget {
   const _PlatformOverviewTab();
 
   Future<void> _createSocietyDialog(
-      BuildContext context, WidgetRef ref, String actorId) async {
+    BuildContext context,
+    WidgetRef ref,
+    String actorId,
+  ) async {
     final nameCtrl = TextEditingController();
     final cityCtrl = TextEditingController();
     final countryCtrl = TextEditingController(text: 'Pakistan');
@@ -132,15 +139,18 @@ class _PlatformOverviewTab extends ConsumerWidget {
           ),
           actions: [
             TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('Cancel')),
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
             FilledButton(
               onPressed: () async {
                 if (nameCtrl.text.trim().isEmpty ||
                     cityCtrl.text.trim().isEmpty) {
                   return;
                 }
-                await ref.read(repositoryProvider).createSociety(
+                await ref
+                    .read(repositoryProvider)
+                    .createSociety(
                       name: nameCtrl.text,
                       city: cityCtrl.text,
                       country: countryCtrl.text.trim().isEmpty
@@ -164,7 +174,10 @@ class _PlatformOverviewTab extends ConsumerWidget {
   }
 
   Future<void> _createPoolDialog(
-      BuildContext context, WidgetRef ref, String actorId) async {
+    BuildContext context,
+    WidgetRef ref,
+    String actorId,
+  ) async {
     final nameCtrl = TextEditingController();
     final regionCtrl = TextEditingController();
     final countryCtrl = TextEditingController(text: 'Pakistan');
@@ -194,12 +207,15 @@ class _PlatformOverviewTab extends ConsumerWidget {
           ),
           actions: [
             TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('Cancel')),
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
             FilledButton(
               onPressed: () async {
                 if (nameCtrl.text.trim().isEmpty) return;
-                final created = await ref.read(repositoryProvider).createPool(
+                final created = await ref
+                    .read(repositoryProvider)
+                    .createPool(
                       name: nameCtrl.text,
                       region: regionCtrl.text,
                       country: countryCtrl.text.trim().isEmpty
@@ -250,10 +266,8 @@ class _PlatformOverviewTab extends ConsumerWidget {
                 child: Text('No Pool'),
               ),
               ...pools.map(
-                (p) => DropdownMenuItem<String?>(
-                  value: p.id,
-                  child: Text(p.name),
-                ),
+                (p) =>
+                    DropdownMenuItem<String?>(value: p.id, child: Text(p.name)),
               ),
             ],
             onChanged: (v) => setLocal(() => selectedPoolId = v),
@@ -265,7 +279,9 @@ class _PlatformOverviewTab extends ConsumerWidget {
             ),
             FilledButton(
               onPressed: () async {
-                await ref.read(repositoryProvider).assignSocietyToPool(
+                await ref
+                    .read(repositoryProvider)
+                    .assignSocietyToPool(
                       societyId: soc.id,
                       poolId: selectedPoolId,
                       actorId: actorId,
@@ -332,10 +348,9 @@ class _PlatformOverviewTab extends ConsumerWidget {
             Expanded(
               child: Text(
                 'Carbon Pools',
-                style: Theme.of(context)
-                    .textTheme
-                    .titleMedium
-                    ?.copyWith(fontWeight: FontWeight.bold),
+                style: Theme.of(
+                  context,
+                ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
               ),
             ),
             FilledButton.icon(
@@ -385,10 +400,9 @@ class _PlatformOverviewTab extends ConsumerWidget {
             Expanded(
               child: Text(
                 'Registered Groups / Estates',
-                style: Theme.of(context)
-                    .textTheme
-                    .titleMedium
-                    ?.copyWith(fontWeight: FontWeight.bold),
+                style: Theme.of(
+                  context,
+                ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
               ),
             ),
             FilledButton.icon(
@@ -421,12 +435,13 @@ class _PlatformOverviewTab extends ConsumerWidget {
                       color: st == SocietyStatus.approved
                           ? Colors.green
                           : (st == SocietyStatus.suspended
-                              ? Colors.red
-                              : Colors.orange),
+                                ? Colors.red
+                                : Colors.orange),
                     ),
                     title: Text('${soc.name} (${soc.city})'),
-                    subtitle:
-                        Text('Invite Code: ${soc.inviteCode} • Status: ${st.label}'),
+                    subtitle: Text(
+                      'Invite Code: ${soc.inviteCode} • Status: ${st.label}',
+                    ),
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
@@ -443,7 +458,9 @@ class _PlatformOverviewTab extends ConsumerWidget {
                         ),
                         PopupMenuButton<SocietyStatus>(
                           onSelected: (next) async {
-                            await ref.read(repositoryProvider).updateSocietyStatus(
+                            await ref
+                                .read(repositoryProvider)
+                                .updateSocietyStatus(
                                   societyId: soc.id,
                                   status: next,
                                   actorId: actorId,
@@ -451,10 +468,12 @@ class _PlatformOverviewTab extends ConsumerWidget {
                             ref.read(refreshCounterProvider.notifier).bump();
                           },
                           itemBuilder: (_) => SocietyStatus.values
-                              .map((v) => PopupMenuItem(
-                                    value: v,
-                                    child: Text('Set ${v.label}'),
-                                  ))
+                              .map(
+                                (v) => PopupMenuItem(
+                                  value: v,
+                                  child: Text('Set ${v.label}'),
+                                ),
+                              )
                               .toList(),
                         ),
                       ],
@@ -494,10 +513,9 @@ class _StatCard extends StatelessWidget {
             const SizedBox(height: 6),
             Text(
               value,
-              style: Theme.of(context)
-                  .textTheme
-                  .titleLarge
-                  ?.copyWith(fontWeight: FontWeight.bold),
+              style: Theme.of(
+                context,
+              ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
             ),
             Text(label, style: Theme.of(context).textTheme.bodySmall),
           ],
@@ -510,14 +528,22 @@ class _StatCard extends StatelessWidget {
 class _UsersGovernanceTab extends ConsumerWidget {
   const _UsersGovernanceTab();
 
-  Future<bool?> _showDeleteConfirm(BuildContext context, String userName) async {
+  Future<bool?> _showDeleteConfirm(
+    BuildContext context,
+    String userName,
+  ) async {
     return showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Delete Account?'),
-        content: Text('Are you sure you want to permanently delete $userName and all their associated data? This cannot be undone.'),
+        content: Text(
+          'Are you sure you want to permanently delete $userName and all their associated data? This cannot be undone.',
+        ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
           FilledButton(
             style: FilledButton.styleFrom(backgroundColor: Colors.red),
             onPressed: () => Navigator.pop(ctx, true),
@@ -535,8 +561,8 @@ class _UsersGovernanceTab extends ConsumerWidget {
     // session is active, offer only real UUID societies so the RPC gets a
     // valid `uuid` parameter.
     final cloudOnly = all.where((s) => isUuidValue(s.id)).toList();
-    final societies = ref.read(syncServiceProvider).hasCloudSession &&
-            cloudOnly.isNotEmpty
+    final societies =
+        ref.read(syncServiceProvider).hasCloudSession && cloudOnly.isNotEmpty
         ? cloudOnly
         : all;
     if (!context.mounted) return;
@@ -557,8 +583,12 @@ class _UsersGovernanceTab extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final usersAsync = ref.watch(allUsersProvider);
+    final societiesAsync = ref.watch(allSocietiesProvider);
     final session = ref.watch(sessionProvider).value;
     final actorId = session?.user?.id ?? 'super_admin';
+    final societyNames = <String, String>{
+      for (final s in societiesAsync.value ?? const <Society>[]) s.id: s.name,
+    };
 
     return Column(
       children: [
@@ -566,7 +596,11 @@ class _UsersGovernanceTab extends ConsumerWidget {
           padding: const EdgeInsets.all(16),
           child: Row(
             children: [
-              const Expanded(child: Text('Platform Governance: Staff Provisioning & User Roles')),
+              const Expanded(
+                child: Text(
+                  'Platform Governance: Staff Provisioning & User Roles',
+                ),
+              ),
               FilledButton.icon(
                 onPressed: () => _createStaffDialog(context, ref),
                 icon: const Icon(Icons.person_add),
@@ -580,43 +614,160 @@ class _UsersGovernanceTab extends ConsumerWidget {
             loading: () => const Center(child: CircularProgressIndicator()),
             error: (e, _) => Center(child: Text('Error: $e')),
             data: (users) {
-              if (users.isEmpty) return const Center(child: Text('No users found.'));
+              if (users.isEmpty) {
+                return const Center(child: Text('No users found.'));
+              }
               return ListView.builder(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 itemCount: users.length,
                 itemBuilder: (context, index) {
                   final u = users[index];
                   final role = UserRole.fromDb(u.role);
+                  final societyName = u.societyId == null
+                      ? null
+                      : societyNames[u.societyId!];
+                  final status = UserAccountStatus.fromDb(u.status);
+                  final statusColor = status == UserAccountStatus.suspended
+                      ? Colors.red
+                      : Colors.green;
                   return Card(
                     child: ListTile(
                       title: Text('${u.name} (${role.label})'),
-                      subtitle: Text(u.emailOrPhone),
+                      subtitle: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(u.emailOrPhone),
+                          const SizedBox(height: 2),
+                          Text(
+                            societyName != null
+                                ? 'Society: $societyName'
+                                : role.requiresSociety
+                                ? 'Society: Not joined yet'
+                                : 'Society: Platform-wide',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: societyName == null
+                                  ? Colors.orange.shade800
+                                  : null,
+                            ),
+                          ),
+                          if (u.organizationName.isNotEmpty)
+                            Text(
+                              'Business: ${u.organizationName}',
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                          Text(
+                            'Status: ${status.label}',
+                            style: TextStyle(fontSize: 12, color: statusColor),
+                          ),
+                        ],
+                      ),
                       trailing: PopupMenuButton<String>(
                         onSelected: (action) async {
-                          if (action == 'delete') {
-                            final ok = await _showDeleteConfirm(context, u.name);
-                            if (ok == true) {
-                              await ref.read(repositoryProvider).deleteUserAccountByAdmin(
-                                targetUserId: u.id,
-                                actorId: actorId,
-                                syncService: ref.read(syncServiceProvider),
-                              );
-                              ref.read(refreshCounterProvider.notifier).bump();
+                          final repo = ref.read(repositoryProvider);
+                          final sync = ref.read(syncServiceProvider);
+                          try {
+                            switch (action) {
+                              case 'delete':
+                                final ok = await _showDeleteConfirm(
+                                  context,
+                                  u.name,
+                                );
+                                if (ok != true) return;
+                                await repo.deleteUserAccountByAdmin(
+                                  targetUserId: u.id,
+                                  actorId: actorId,
+                                  syncService: sync,
+                                );
+                              case 'block':
+                                await repo.updateUserStatusAndRole(
+                                  userId: u.id,
+                                  status: UserAccountStatus.suspended,
+                                  actorId: actorId,
+                                  syncService: sync,
+                                );
+                              case 'activate':
+                                await repo.updateUserStatusAndRole(
+                                  userId: u.id,
+                                  status: UserAccountStatus.active,
+                                  actorId: actorId,
+                                  syncService: sync,
+                                );
+                              case 'verify_buyer':
+                                await repo.updateUserStatusAndRole(
+                                  userId: u.id,
+                                  buyerVerified: true,
+                                  actorId: actorId,
+                                  syncService: sync,
+                                );
+                              case 'unverify_buyer':
+                                await repo.updateUserStatusAndRole(
+                                  userId: u.id,
+                                  buyerVerified: false,
+                                  actorId: actorId,
+                                  syncService: sync,
+                                );
+                              default:
+                                await repo.updateUserStatusAndRole(
+                                  userId: u.id,
+                                  role: UserRole.fromDb(action),
+                                  actorId: actorId,
+                                  syncService: sync,
+                                );
                             }
-                          } else {
-                            await ref.read(repositoryProvider).updateUserStatusAndRole(
-                              userId: u.id,
-                              role: UserRole.fromDb(action),
-                              actorId: actorId,
-                            );
                             ref.read(refreshCounterProvider.notifier).bump();
+                          } catch (e) {
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(
+                                context,
+                              ).showSnackBar(SnackBar(content: Text('$e')));
+                            }
                           }
                         },
-                        itemBuilder: (_) => [
-                          ...UserRole.values.map((r) => PopupMenuItem(value: r.dbValue, child: Text('Set ${r.label}'))),
-                          const PopupMenuDivider(),
-                          const PopupMenuItem(value: 'delete', child: Text('Delete Account', style: TextStyle(color: Colors.red))),
-                        ],
+                        itemBuilder: (_) => u.id == actorId
+                            ? const [
+                                PopupMenuItem(
+                                  enabled: false,
+                                  child: Text('This is your account'),
+                                ),
+                              ]
+                            : [
+                                ...UserRole.values.map(
+                                  (r) => PopupMenuItem(
+                                    value: r.dbValue,
+                                    child: Text('Set ${r.label}'),
+                                  ),
+                                ),
+                                const PopupMenuDivider(),
+                                if (role == UserRole.carbonCreditBuyer)
+                                  PopupMenuItem(
+                                    value: u.buyerVerified
+                                        ? 'unverify_buyer'
+                                        : 'verify_buyer',
+                                    child: Text(
+                                      u.buyerVerified
+                                          ? 'Remove Buyer Verification'
+                                          : 'Verify Buyer',
+                                    ),
+                                  ),
+                                PopupMenuItem(
+                                  value: status == UserAccountStatus.suspended
+                                      ? 'activate'
+                                      : 'block',
+                                  child: Text(
+                                    status == UserAccountStatus.suspended
+                                        ? 'Activate Account'
+                                        : 'Block Account',
+                                  ),
+                                ),
+                                const PopupMenuItem(
+                                  value: 'delete',
+                                  child: Text(
+                                    'Delete Account',
+                                    style: TextStyle(color: Colors.red),
+                                  ),
+                                ),
+                              ],
                       ),
                     ),
                   );
@@ -679,8 +830,9 @@ class _StaffProvisionDialogState extends ConsumerState<_StaffProvisionDialog> {
     final username = _usernameCtrl.text.trim().toLowerCase();
     final password = _passwordCtrl.text;
     if (name.isEmpty || email.isEmpty || username.isEmpty || password.isEmpty) {
-      setState(() =>
-          _errorText = 'Name, username, email and password are required.');
+      setState(
+        () => _errorText = 'Name, username, email and password are required.',
+      );
       return;
     }
     if (!email.contains('@')) {
@@ -701,7 +853,9 @@ class _StaffProvisionDialogState extends ConsumerState<_StaffProvisionDialog> {
       _errorText = null;
     });
     try {
-      await ref.read(sessionProvider.notifier).createStaffAccount(
+      await ref
+          .read(sessionProvider.notifier)
+          .createStaffAccount(
             name: name,
             email: email,
             username: username,
@@ -721,7 +875,9 @@ class _StaffProvisionDialogState extends ConsumerState<_StaffProvisionDialog> {
       if (!mounted) return;
       setState(() {
         _saving = false;
-        _errorText = e is StateError ? e.message : 'Could not create staff account: $e';
+        _errorText = e is StateError
+            ? e.message
+            : 'Could not create staff account: $e';
       });
     }
   }
@@ -801,18 +957,21 @@ class _StaffProvisionDialogState extends ConsumerState<_StaffProvisionDialog> {
                   child: Text('Environmental Officer'),
                 ),
               ],
-              onChanged:
-                  _saving ? null : (v) => setState(() => _role = v ?? _role),
+              onChanged: _saving
+                  ? null
+                  : (v) => setState(() => _role = v ?? _role),
             ),
             const SizedBox(height: 8),
             DropdownButtonFormField<String>(
               initialValue: _societyId,
               decoration: const InputDecoration(labelText: 'Assigned Society'),
               items: widget.societies
-                  .map((s) => DropdownMenuItem(
-                        value: s.id,
-                        child: Text('${s.name} (${s.city})'),
-                      ))
+                  .map(
+                    (s) => DropdownMenuItem(
+                      value: s.id,
+                      child: Text('${s.name} (${s.city})'),
+                    ),
+                  )
                   .toList(),
               onChanged: _saving
                   ? null
@@ -856,9 +1015,13 @@ class _AuditLogsTab extends ConsumerWidget {
     return FutureBuilder<List<AuditLog>>(
       future: ref.read(repositoryProvider).getRecentAuditLogs(limit: 100),
       builder: (context, snapshot) {
-        if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
+        if (!snapshot.hasData) {
+          return const Center(child: CircularProgressIndicator());
+        }
         final logs = snapshot.data!;
-        if (logs.isEmpty) return const Center(child: Text('No security events logged.'));
+        if (logs.isEmpty) {
+          return const Center(child: Text('No security events logged.'));
+        }
         return ListView.builder(
           padding: const EdgeInsets.all(16),
           itemCount: logs.length,
@@ -868,7 +1031,9 @@ class _AuditLogsTab extends ConsumerWidget {
               child: ListTile(
                 dense: true,
                 title: Text('${l.action} • ${l.entity}'),
-                subtitle: Text('Actor: ${l.userId} • ${AppFormatters.dateTime(l.timestamp)}'),
+                subtitle: Text(
+                  'Actor: ${l.userId} • ${AppFormatters.dateTime(l.timestamp)}',
+                ),
               ),
             );
           },

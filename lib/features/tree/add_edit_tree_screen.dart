@@ -491,12 +491,12 @@ class _AddEditTreeScreenState extends ConsumerState<AddEditTreeScreen> {
                         ),
                       ),
                       if (!widget.isEditing)
-                        const Padding(
+                        Padding(
                           padding: EdgeInsets.only(top: 8),
                           child: Text(
                             'Tip: Next step lets you enter circumference & height.',
                             textAlign: TextAlign.center,
-                            style: TextStyle(color: AppTheme.forestPrimary),
+                            style: TextStyle(color: AppTheme.accentOf(context)),
                           ),
                         ),
                     ],

@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Tree Measure — Guided Camera Prototype</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html,body { height:100%; background:#000; color:#fff; font-family:system-ui,sans-serif; overflow:hidden; }
+  #video { position:fixed; inset:0; width:100%; height:100%; object-fit:cover; }
+  #overlay { position:fixed; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:space-between; padding:16px; pointer-events:none; }
+  .top { width:100%; display:flex; flex-direction:column; gap:8px; align-items:center; }
+  .card { background:rgba(0,0,0,.55); border-radius:12px; padding:10px 16px; text-align:center; backdrop-filter:blur(4px); max-width:92%; }
+  #distance { font-size:32px; font-weight:700; }
+  #guidance { font-size:16px; min-height:24px; }
+  #sub { font-size:13px; opacity:.85; }
+  #crosshair { position:fixed; left:50%; top:50%; transform:translate(-50%,-50%); width:64px; height:64px; pointer-events:none; transition:border-color .15s, box-shadow .15s; }
+  #crosshair::before, #crosshair::after { content:''; position:absolute; background:#fff; }
+  #crosshair::before { left:50%; top:0; width:2px; height:100%; transform:translateX(-50%); }
+  #crosshair::after { top:50%; left:0; height:2px; width:100%; transform:translateY(-50%); }
+  #crosshair.good { border:3px solid #22c55e; border-radius:50%; box-shadow:0 0 18px #22c55e; }
+  #crosshair.good::before, #crosshair.good::after { background:#22c55e; }
+  #crosshair.bad { border:3px solid #ef4444; border-radius:50%; }
+  /* DBH edge handles */
+  .edge { position:fixed; top:0; bottom:0; width:4px; background:#38bdf8; pointer-events:auto; cursor:ew-resize; display:none; z-index:5; }
+  .edge::after { content:''; position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); width:18px; height:18px; border-radius:50%; background:#38bdf8; }
+  #controls { display:flex; flex-direction:column; gap:10px; align-items:center; width:100%; pointer-events:auto; }
+  .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; justify-content:center; }
+  input[type=number] { width:80px; padding:8px; border-radius:8px; border:1px solid #555; background:#1c1c1c; color:#fff; }
+  button { padding:12px 22px; border:none; border-radius:10px; font-size:16px; font-weight:600; cursor:pointer; }
+  #mainBtn { background:#22c55e; color:#062; font-size:20px; padding:16px 34px; border-radius:50%; width:84px; height:84px; }
+  #mainBtn:disabled { background:#444; color:#888; cursor:not-allowed; }
+  .ghost { background:rgba(255,255,255,.15); color:#fff; }
+  #status { font-size:13px; opacity:.9; text-align:center; }
+  .warn { color:#fbbf24; font-size:13px; text-align:center; max-width:440px; }
+  .step { display:flex; gap:8px; margin-top:6px; }
+  .step span { font-size:12px; padding:4px 10px; border-radius:20px; background:#333; opacity:.6; }
+  .step span.on { background:#22c55e; color:#062; opacity:1; font-weight:700; }
+  .step span.done { background:#1d4ed8; opacity:1; }
+  #setup, #done { position:fixed; inset:0; background:#111; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px; padding:24px; z-index:10; }
+  #setup.hidden { display:none; }
+  #done.hidden { display:none; }
+  #setup input { padding:10px; border-radius:8px; border:1px solid #555; background:#1c1c1c; color:#fff; font-size:16px; width:180px; text-align:center; }
+  #preview { max-width:90%; max-height:40%; border-radius:10px; }
+  #meta { font-size:14px; text-align:center; }
+  .thumbs { display:flex; gap:10px; }
+  .thumbs img { width:110px; height:80px; object-fit:cover; border-radius:8px; border:2px solid #22c55e; }
+</style>
+</head>
+<body>
+<video id="video" autoplay playsinline muted></video>
+<canvas id="snap" style="display:none"></canvas>
+<div class="edge" id="edgeL"></div>
+<div class="edge" id="edgeR"></div>
+
+<div id="overlay">
+  <div class="top">
+    <div class="card">
+      <div id="distance">— m</div>
+      <div id="sub" class="sub">tilt: —°</div>
+    </div>
+    <div class="card"><div id="guidance">Starting…</div></div>
+    <div class="step">
+      <span id="s1">1 Base</span><span id="s2">2 Top</span><span id="s3">3 DBH</span>
+    </div>
+    <div class="card" id="status"></div>
+  </div>
+  <div id="crosshair" class="bad"></div>
+  <div id="controls">
+    <div class="row">
+      <label style="font-size:13px">Phone height (m):
+        <input id="heightInput" type="number" step="0.01" min="0.5" max="3" value="1.55">
+      </label>
+      <button class="ghost" id="groundBtn">On ground: set zero</button>
+    </div>
+    <div class="warn" id="heightNote"></div>
+    <button id="mainBtn" disabled>NEXT</button>
+    <div class="warn">Level ground assumed. Keep the whole trunk visible. Values are Estimated.</div>
+  </div>
+</div>
+
+<div id="setup">
+  <h2>Guided Tree Measurement</h2>
+  <p style="text-align:center;max-width:440px">
+    3 steps: <b>Base</b> (aim at trunk base), <b>Top</b> (aim at treetop),
+    <b>DBH</b> (drag trunk edges at 1.3&nbsp;m). Measurements come from camera + tilt sensor.
+    <b>Please open on your phone</b> (Android Chrome / iPhone Safari).
+  </p>
+  <button id="startBtn">Start Camera &amp; Sensors</button>
+  <div class="warn" id="permNote"></div>
+</div>
+
+<div id="done" class="hidden">
+  <h2>Measurement — Estimated</h2>
+  <div class="thumbs" id="thumbs"></div>
+  <div id="meta"></div>
+  <div class="row">
+    <button class="ghost" id="retakeBtn">Retake</button>
+    <button id="saveBtn">Save Photos + Data</button>
+  </div>
+</div>
+
+<script>
+'use strict';
+const video = document.getElementById('video');
+const snap = document.getElementById('snap');
+const crosshair = document.getElementById('crosshair');
+const distEl = document.getElementById('distance');
+const subEl = document.getElementById('sub');
+const guideEl = document.getElementById('guidance');
+const statusEl = document.getElementById('status');
+const mainBtn = document.getElementById('mainBtn');
+const heightInput = document.getElementById('heightInput');
+const heightNote = document.getElementById('heightNote');
+const edgeL = document.getElementById('edgeL');
+const edgeR = document.getElementById('edgeR');
+
+// ---------- state ----------
+let gravity = null;
+let calibGz = 0;                 // tilt zero (set on ground or manually)
+let groundAutoSet = false;
+let flatSince = 0;
+let angles = [];
+let phase = 0;                   // 0 base, 1 top, 2 dbh
+const MIN_DIST = 1.5, MAX_DIST = 40;
+const STABLE_WINDOW = 900, STABLE_TOL = 0.6, MIN_TILT = 4;
+const captures = {};             // base/top photos+angles
+let edgeXPx = { l: null, r: null };
+let dbhPx = null;
+let lastResult = null;
+let hfovDeg = 60;                // assumed horizontal FOV — ESTIMATE
+
+// ---------- sensors ----------
+function onMotion(e) {
+  const a = e.accelerationIncludingGravity;
+  if (a && a.x != null) gravity = { x: a.x, y: a.y, z: a.z };
+}
+async function startSensors() {
+  window.addEventListener('devicemotion', onMotion);
+  if (typeof DeviceMotionEvent !== 'undefined' &&
+      typeof DeviceMotionEvent.requestPermission === 'function') {
+    try {
+      const r = await DeviceMotionEvent.requestPermission();
+      document.getElementById('permNote').textContent =
+        r === 'granted' ? '' : 'Motion permission denied.';
+    } catch (_) {}
+  }
+}
+async function startCamera() {
+  const note = document.getElementById('permNote');
+  note.textContent = 'Starting camera…';
+  const tryCam = (constraints) => navigator.mediaDevices.getUserMedia(constraints);
+  let stream = null, lastErr = '';
+  for (const cons of [
+    { video: { facingMode: 'environment', width: { ideal: 1920 } }, audio: false },
+    { video: { facingMode: 'environment' }, audio: false },
+    { video: true, audio: false },
+  ]) {
+    try { stream = await tryCam(cons); break; }
+    catch (e) { lastErr = e.message || String(e); }
+  }
+  if (!stream) {
+    note.textContent = 'Camera failed: ' + lastErr + ' — allow camera permission and retry.';
+    document.getElementById('startBtn').textContent = 'Retry Camera';
+    return false;
+  }
+  video.srcObject = stream;
+  try { await video.play(); } catch (_) {}
+  // wait until frames actually arrive
+  for (let i = 0; i < 30 && !video.videoWidth; i++)
+    await new Promise(r => setTimeout(r, 100));
+  if (!video.videoWidth) {
+    note.textContent = 'Camera opened but no video frames — try another browser.';
+    document.getElementById('startBtn').textContent = 'Retry Camera';
+    return false;
+  }
+  note.textContent = '';
+  document.getElementById('setup').classList.add('hidden');
+  statusEl.textContent = 'Live. Set phone height, then follow the steps.';
+  try { await navigator.wakeLock?.request('screen'); } catch (_) {}
+  return true;
+}
+
+// ---------- tilt / distance ----------
+function tiltDeg() {
+  if (!gravity) return null;
+  const mag = Math.hypot(gravity.x, gravity.y, gravity.z);
+  if (mag < 1) return null;
+  const sinA = Math.max(-1, Math.min(1, gravity.z / mag));
+  return Math.asin(sinA) * 180 / Math.PI - calibGz;
+}
+
+// ---------- auto ground detect ----------
+// Phone lying flat: gravity mostly along screen normal (|gz|/mag ~ 1).
+function isFlatOnGround() {
+  if (!gravity) return false;
+  const mag = Math.hypot(gravity.x, gravity.y, gravity.z);
+  return mag > 1 && Math.abs(gravity.z) / mag > 0.93;
+}
+
+// ---------- main loop ----------
+function compute() {
+  // auto ground zero: phone flat for ~600ms
+  if (!groundAutoSet && isFlatOnGround()) {
+    if (!flatSince) flatSince = performance.now();
+    if (performance.now() - flatSince > 600) {
+      const mag = Math.hypot(gravity.x, gravity.y, gravity.z);
+      calibGz = Math.asin(Math.max(-1, Math.min(1, gravity.z / mag))) * 180 / Math.PI;
+      groundAutoSet = true;
+      angles = [];
+      statusEl.textContent = 'Ground level auto-set. Pick up the phone and aim at the tree.';
+    }
+  } else flatSince = 0;
+
+  const t = tiltDeg();
+  if (t == null) {
+    distEl.textContent = '— m'; subEl.textContent = 'waiting for sensors…';
+    guideEl.textContent = 'Waiting for tilt sensor';
+    setState(false);
+    return;
+  }
+  const down = Math.abs(t.deg);
+  subEl.textContent = `tilt: ${t.deg.toFixed(1)}° • height: ${heightInput.value} m${groundAutoSet ? ' • ground ✓' : ''}`;
+
+  const h = parseFloat(heightInput.value);
+  let dist = null;
+  if (down > MIN_TILT && h > 0) dist = h / Math.tan(down * Math.PI / 180);
+
+  const now = performance.now();
+  angles.push({ t: now, v: t.deg });
+  while (angles.length && now - angles[0].t > STABLE_WINDOW) angles.shift();
+  let stable = false;
+  if (angles.length > 8) {
+    const vs = angles.map(a => a.v);
+    stable = (Math.max(...vs) - Math.min(...vs)) < STABLE_TOL;
+  }
+
+  if (phase === 2) { renderDbhPhase(dist, stable); return; }
+
+  if (dist == null) {
+    distEl.textContent = '— m';
+    guideEl.textContent = down < MIN_TILT ? 'Tilt down more (aim below horizon)' : 'Enter phone height above';
+    setState(false); mainBtn.disabled = true;
+    return;
+  }
+  distEl.textContent = dist.toFixed(1) + ' m';
+
+  let ok = false, guide;
+  if (dist > MAX_DIST)      { guide = 'Step closer'; }
+  else if (dist < MIN_DIST) { guide = 'Step back'; }
+  else if (!stable)         { guide = 'Hold steady…'; }
+  else {
+    ok = true;
+    guide = phase === 0 ? 'Aim crosshair at trunk BASE — ready' : 'Aim crosshair at tree TOP — ready';
+  }
+  guideEl.textContent = guide;
+  setState(ok);
+  mainBtn.disabled = !ok;
+}
+
+function renderDbhPhase(dist, stable) {
+  distEl.textContent = dist ? dist.toFixed(1) + ' m' : '— m';
+  guideEl.textContent = 'Drag the two blue lines onto the trunk edges (at ~1.3 m height), then tap DONE DBH.';
+  setState(false);
+  mainBtn.disabled = !(edgeXPx.l != null && edgeXPx.r != null && dist != null && dist >= MIN_DIST && dist <= MAX_DIST);
+  mainBtn.textContent = 'DONE DBH';
+}
+
+function setState(good) {
+  crosshair.className = good ? 'good' : 'bad';
+}
+
+// ---------- capture helpers ----------
+function snapPhoto() {
+  snap.width = video.videoWidth; snap.height = video.videoHeight;
+  const ctx = snap.getContext('2d');
+  ctx.drawImage(video, 0, 0);
+  return ctx;
+}
+function drawMarker(ctx, label) {
+  const cx = snap.width / 2, cy = snap.height / 2, r = 40;
+  ctx.strokeStyle = '#22c55e'; ctx.lineWidth = 4;
+  ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
+  ctx.fillStyle = '#22c55e'; ctx.font = 'bold 22px sans-serif';
+  ctx.fillText(label, cx - r, cy - r - 10);
+}
+function grab() {
+  const ctx = snapPhoto();
+  drawMarker(ctx, phase === 0 ? 'BASE' : 'TOP');
+  return snap.toDataURL('image/jpeg', 0.92);
+}
+
+// ---------- DBH edges ----------
+function initEdges() {
+  const w = innerWidth;
+  edgeXPx.l = w * 0.42; edgeXPx.r = w * 0.58;
+  edgeL.style.display = edgeR.style.display = 'block';
+  edgeL.style.left = edgeXPx.l + 'px'; edgeR.style.left = edgeXPx.r + 'px';
+  const move = (el, key) => (e) => {
+    e.preventDefault();
+    edgeXPx[key] = Math.max(10, Math.min(innerWidth - 10, e.touches ? e.touches[0].clientX : e.clientX));
+    el.style.left = edgeXPx[key] + 'px';
+    compute();
+  };
+  edgeL.addEventListener('touchmove', move(edgeL, 'l'), { passive: false });
+  edgeL.addEventListener('mousemove', move(edgeL, 'l'));
+  edgeR.addEventListener('touchmove', move(edgeR, 'r'), { passive: false });
+  edgeR.addEventListener('mousemove', move(edgeR, 'r'));
+}
+function computeDbh(distM) {
+  const w = innerWidth;
+  const frac = Math.abs(edgeXPx.r - edgeXPx.l) / w;      // fraction of screen width
+  const ang = frac * hfovDeg * Math.PI / 180;             // angular width (rad)
+  return 2 * distM * Math.tan(ang / 2);                   // metres — ESTIMATE
+}
+
+// ---------- flow ----------
+function setPhase(p) {
+  phase = p;
+  document.getElementById('s1').className = p > 0 ? 'done' : p === 0 ? 'on' : '';
+  document.getElementById('s2').className = p > 1 ? 'done' : p === 1 ? 'on' : '';
+  document.getElementById('s3').className = p === 2 ? 'on' : p > 2 ? 'done' : '';
+  edgeL.style.display = edgeR.style.display = p === 2 ? 'block' : 'none';
+  if (p === 2) { initEdges(); mainBtn.textContent = 'DONE DBH'; }
+  else mainBtn.textContent = 'NEXT';
+  angles = [];
+  compute();
+}
+
+mainBtn.onclick = () => {
+  const t = tiltDeg(); if (t == null) return;
+  const h = parseFloat(heightInput.value);
+  const down = Math.abs(t.deg);
+  const dist = h / Math.tan(down * Math.PI / 180);
+
+  if (phase === 0) {
+    captures.base = { img: grab(), dist_m: +dist.toFixed(3), tilt_deg: +t.deg.toFixed(3) };
+    guideEl.textContent = 'Base saved. Now tilt UP and aim at the treetop.';
+    setPhase(1);
+  } else if (phase === 1) {
+    captures.top = { img: grab(), tilt_deg: +t.deg.toFixed(3) };
+    setPhase(2);
+  } else if (phase === 2) {
+    const dbh = computeDbh(dist);
+    const baseAng = Math.abs(captures.base.tilt_deg);
+    const topAng = Math.abs(captures.top.tilt_deg);
+    // height ≈ dist * (tan(base)+tan(top)) using base distance
+    const heightM = dist * (Math.tan(baseAng * Math.PI / 180) + Math.tan(topAng * Math.PI / 180));
+    lastResult = {
+      ts: new Date().toISOString(),
+      method: 'camera_tilt_v2_guided',
+      phone_height_m: h,
+      ground_auto_zero: groundAutoSet,
+      distance_m: +dist.toFixed(3),
+      base_tilt_deg: captures.base.tilt_deg,
+      top_tilt_deg: captures.top.tilt_deg,
+      dbh_m: +dbh.toFixed(3),
+      height_m: +heightM.toFixed(2),
+      hfov_assumed_deg: hfovDeg,
+      note: 'All values Estimated — verify with tape measure. Ground assumed level.',
+    };
+    showResult();
+  }
+};
+
+function showResult() {
+  document.getElementById('thumbs').innerHTML =
+    `<img src="${captures.base.img}"><img src="${captures.top.img}">`;
+  const r = lastResult;
+  document.getElementById('meta').innerHTML =
+    `Distance: <b>${r.distance_m} m</b> • DBH: <b>${(r.dbh_m * 100).toFixed(1)} cm</b> • ` +
+    `Height: <b>${r.height_m} m</b><br><small>${r.ts} • ${r.note}</small>`;
+  document.getElementById('done').classList.remove('hidden');
+}
+
+document.getElementById('retakeBtn').onclick = () => {
+  document.getElementById('done').classList.add('hidden');
+  captures.base = captures.top = null; setPhase(0);
+};
+document.getElementById('saveBtn').onclick = () => {
+  if (!lastResult) return;
+  [captures.base.img, captures.top.img].forEach((src, i) => {
+    const a = document.createElement('a');
+    a.href = src; a.download = `tree-${i === 0 ? 'base' : 'top'}-${Date.now()}.jpg`; a.click();
+  });
+  const b = document.createElement('a');
+  b.href = URL.createObjectURL(new Blob([JSON.stringify(lastResult, null, 2)], { type: 'application/json' }));
+  b.download = `tree-measure-${Date.now()}.json`; b.click();
+};
+
+// ---------- wiring ----------
+document.getElementById('startBtn').onclick = async () => {
+  const note = document.getElementById('permNote');
+  note.textContent = 'Requesting camera & motion access…';
+  await startSensors();
+  await startCamera();   // hides #setup itself only on success
+};
+document.getElementById('groundBtn').onclick = () => {
+  if (!gravity) { statusEl.textContent = 'No sensor data yet.'; return; }
+  const mag = Math.hypot(gravity.x, gravity.y, gravity.z);
+  calibGz = Math.asin(Math.max(-1, Math.min(1, gravity.z / mag))) * 180 / Math.PI;
+  groundAutoSet = true; angles = [];
+  statusEl.textContent = `Ground zero set (${calibGz.toFixed(1)}°). Aim below the horizon.`;
+};
+heightInput.addEventListener('change', compute);
+
+if (!navigator.mediaDevices?.getUserMedia)
+  document.getElementById('permNote').textContent = 'Camera not supported — use Chrome/Safari on a phone.';
+if (typeof DeviceMotionEvent === 'undefined')
+  document.getElementById('permNote').textContent += ' No motion sensor API.';
+
+setPhase(0);
+setInterval(compute, 100);
+</script>
+</body>
+</html>

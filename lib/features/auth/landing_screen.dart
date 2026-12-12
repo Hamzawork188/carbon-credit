@@ -216,8 +216,8 @@ class LandingScreen extends ConsumerWidget {
                           final proj = projectMap[l.projectId];
                           return Card(
                             child: ListTile(
-                              leading: const Icon(Icons.storefront,
-                                  color: AppTheme.forestPrimary),
+                              leading: Icon(Icons.storefront,
+                                  color: AppTheme.accentOf(context)),
                               title: Text(proj?.title ?? l.standardName),
                               subtitle: Text(
                                 '${l.standardName} • Vintage ${l.vintageYear} • ${l.availableCredits.toStringAsFixed(1)} tCO₂e available',
@@ -264,7 +264,7 @@ class _ImpactTile extends StatelessWidget {
           padding: const EdgeInsets.all(16),
           child: Row(
             children: [
-              Icon(icon, color: AppTheme.forestPrimary, size: 30),
+              Icon(icon, color: AppTheme.accentOf(context), size: 30),
               const SizedBox(width: 12),
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -305,9 +305,9 @@ class _StepCard extends StatelessWidget {
             children: [
               Text(
                 step,
-                style: const TextStyle(
+                style: TextStyle(
                   fontWeight: FontWeight.bold,
-                  color: AppTheme.forestPrimary,
+                  color: AppTheme.accentOf(context),
                 ),
               ),
               const SizedBox(height: 6),

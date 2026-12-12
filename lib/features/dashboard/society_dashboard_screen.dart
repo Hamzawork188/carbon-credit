@@ -466,7 +466,7 @@ class SocietyDashboardScreen extends ConsumerWidget {
                         .toList();
                     if (waiting.isEmpty) return const SizedBox.shrink();
                     return Card(
-                      color: Colors.amber.shade50,
+                      color: AppTheme.softTint(context, Colors.amber.shade50),
                       child: Padding(
                         padding: const EdgeInsets.all(16),
                         child: Column(
@@ -639,7 +639,7 @@ class SocietyDashboardScreen extends ConsumerWidget {
                                   h.type == UnitType.factory
                                       ? Icons.factory_outlined
                                       : Icons.home_outlined,
-                                  color: AppTheme.forestPrimary,
+                                  color: AppTheme.accentOf(context),
                                 ),
                                 title: Text(
                                     '${h.displayName} (${h.type.label}) • ${h.ownerName}'),
@@ -650,9 +650,9 @@ class SocietyDashboardScreen extends ConsumerWidget {
                                 ),
                                 trailing: Text(
                                   AppFormatters.kg(h.stockCo2eKg),
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                     fontWeight: FontWeight.bold,
-                                    color: AppTheme.forestPrimary,
+                                    color: AppTheme.accentOf(context),
                                   ),
                                 ),
                                 onTap: () =>
@@ -795,8 +795,8 @@ class SocietyDashboardScreen extends ConsumerWidget {
                                       children: [
                                         IconButton(
                                           tooltip: 'Approve',
-                                          icon: const Icon(Icons.check_circle,
-                                              color: AppTheme.forestPrimary),
+                                          icon: Icon(Icons.check_circle,
+                                              color: AppTheme.accentOf(context)),
                                           onPressed: () async {
                                             await ref
                                                 .read(repositoryProvider)
@@ -902,7 +902,7 @@ class _SpeciesBarChart extends StatelessWidget {
               barRods: [
                 BarChartRodData(
                   toY: top[i].value.toDouble(),
-                  color: AppTheme.forestPrimary,
+                  color: AppTheme.accentOf(context),
                   width: 18,
                   borderRadius: const BorderRadius.vertical(
                     top: Radius.circular(6),

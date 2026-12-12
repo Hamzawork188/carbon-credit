@@ -1,4 +1,5 @@
 import 'package:drift/drift.dart';
+import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/utils/password_hasher.dart';
@@ -7,6 +8,11 @@ import '../../domain/services/authorization_service.dart';
 import '../local/app_database.dart';
 import '../sync/supabase_sync_service.dart';
 import 'carbon_repository.dart';
+
+final RegExp _uuidPattern = RegExp(
+  r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-'
+  r'[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+);
 
 class SocietyNetFootprint {
   const SocietyNetFootprint({
@@ -213,8 +219,29 @@ extension CarbonRepositoryWorkflows on CarbonRepository {
     UserRole? role,
     bool? buyerVerified,
     required String actorId,
+    SupabaseSyncService? syncService,
   }) async {
     await _requireRole(actorId, (r) => r.isSuperAdmin || r.isSocietyAdmin);
+    if (userId == actorId) {
+      throw StateError('You cannot change your own role or status.');
+    }
+
+    // Cloud mode: the server is the source of truth. When the action is
+    // rejected (or offline) the local cache is left untouched so the next
+    // sync cannot silently revert the change.
+    final target = await getUserById(userId);
+    if (target == null) throw StateError('User not found.');
+    if (syncService != null &&
+        syncService.hasCloudSession &&
+        _uuidPattern.hasMatch(userId)) {
+      await syncService.adminUpdateUserAccess(
+        targetUserId: userId,
+        role: role,
+        status: status,
+        buyerVerified: buyerVerified,
+      );
+    }
+
     await (db.update(db.users)..where((u) => u.id.equals(userId))).write(
       UsersCompanion(
         status: status != null ? Value(status.dbValue) : const Value.absent(),
@@ -746,54 +773,83 @@ extension CarbonRepositoryWorkflows on CarbonRepository {
     required String userId,
     String? campaignId,
     String notes = '',
+    String status = 'pending',
+    String? id,
   }) async {
     final tree = await getTree(treeId);
     if (tree == null) throw StateError('Tree not found.');
-    final id = _wfUuid.v4();
+    final adoptionId = id ?? _wfUuid.v4();
     final now = DateTime.now().toUtc();
-    await db.into(db.treeAdoptions).insert(
+    await db.into(db.treeAdoptions).insertOnConflictUpdate(
       TreeAdoptionsCompanion.insert(
-        id: id,
+        id: adoptionId,
         campaignId: Value(campaignId),
         treeId: treeId,
         societyId: societyId,
         userId: userId,
         notes: Value(notes.trim()),
+        status: Value(status),
         adoptedAt: now,
+        updatedAt: Value(now),
         synced: const Value(false),
       ),
     );
-    if (campaignId != null) {
-      final campaign = await (db.select(db.plantationCampaigns)
-            ..where((c) => c.id.equals(campaignId)))
-          .getSingleOrNull();
-      if (campaign != null) {
-        await (db.update(db.plantationCampaigns)..where((c) => c.id.equals(campaignId))).write(
-          PlantationCampaignsCompanion(
-            plantedTrees: Value(campaign.plantedTrees + 1),
-            updatedAt: Value(now),
-            synced: const Value(false),
-          ),
-        );
-      }
-    }
     await logAuditAction(
       userId: userId,
       action: 'adopt_tree',
       entity: 'tree_adoption',
-      entityId: id,
-      details: {'treeId': treeId, 'campaignId': campaignId},
+      entityId: adoptionId,
+      details: {'treeId': treeId, 'campaignId': campaignId, 'status': status},
     );
-    return (await (db.select(db.treeAdoptions)..where((a) => a.id.equals(id))).getSingle());
+    return (await (db.select(db.treeAdoptions)
+              ..where((a) => a.id.equals(adoptionId)))
+            .getSingle());
   }
 
-  Future<List<TreeAdoption>> getAdoptionsForSociety(String societyId, {String? userId}) {
+  Future<List<TreeAdoption>> getAdoptionsForSociety(
+    String societyId, {
+    String? userId,
+    List<String>? statuses,
+  }) {
     final query = db.select(db.treeAdoptions)
       ..where((a) => a.societyId.equals(societyId));
     if (userId != null) {
       query.where((a) => a.userId.equals(userId));
     }
+    if (statuses != null && statuses.isNotEmpty) {
+      query.where((a) => a.status.isIn(statuses));
+    }
     query.orderBy([(a) => OrderingTerm.desc(a.adoptedAt)]);
+    return query.get();
+  }
+
+  Future<List<TreeAdoption>> getAdoptionsForUser(String userId) {
+    return (db.select(db.treeAdoptions)
+          ..where((a) => a.userId.equals(userId))
+          ..orderBy([(a) => OrderingTerm.desc(a.adoptedAt)]))
+        .get();
+  }
+
+  Future<List<TreeCareLog>> getCareLogsForAdoption(String adoptionId) {
+    return (db.select(db.treeCareLogs)
+          ..where((l) => l.adoptionId.equals(adoptionId))
+          ..orderBy([(l) => OrderingTerm.desc(l.performedAt)]))
+        .get();
+  }
+
+  Future<List<TreeCareLog>> getCareLogsForSociety(
+    String societyId, {
+    String? status,
+  }) async {
+    final adoptions = await getAdoptionsForSociety(societyId);
+    final ids = adoptions.map((a) => a.id).toList();
+    if (ids.isEmpty) return [];
+    final query = db.select(db.treeCareLogs)
+      ..where((l) => l.adoptionId.isIn(ids));
+    if (status != null) {
+      query.where((l) => l.status.equals(status));
+    }
+    query.orderBy([(l) => OrderingTerm.desc(l.performedAt)]);
     return query.get();
   }
 
@@ -1106,7 +1162,9 @@ extension CarbonRepositoryWorkflows on CarbonRepository {
     SimulatedPaymentOutcome simulatedOutcome = SimulatedPaymentOutcome.success,
   }) async {
     if (quantity <= 0) throw StateError('Quantity must be greater than zero.');
+    debugPrint('[purchase] begin listing=$listingId qty=$quantity');
     final buyer = await _actor(buyerId);
+    debugPrint('[purchase] buyer loaded');
     final buyerRole = UserRole.fromDb(buyer.role);
     if (!AuthorizationService.canPurchaseCredits(
       buyerRole,
@@ -1115,6 +1173,7 @@ extension CarbonRepositoryWorkflows on CarbonRepository {
       throw StateError('Only verified buyers may purchase carbon credits.');
     }
     final listing = await (db.select(db.marketplaceListings)..where((l) => l.id.equals(listingId))).getSingleOrNull();
+    debugPrint('[purchase] listing loaded status=${listing?.status}');
     if (listing == null) throw StateError('Listing not found.');
     if (listing.status != 'active') throw StateError('This listing is no longer active.');
     final project = await (db.select(db.carbonProjects)..where((p) => p.id.equals(listing.projectId))).getSingleOrNull();
@@ -1135,6 +1194,7 @@ extension CarbonRepositoryWorkflows on CarbonRepository {
         ? PurchaseStatus.paid
         : PurchaseStatus.requested;
 
+    debugPrint('[purchase] writing purchase row');
     await db.into(db.purchases).insert(
       PurchasesCompanion.insert(
         id: purchaseId,
@@ -1155,6 +1215,7 @@ extension CarbonRepositoryWorkflows on CarbonRepository {
         synced: const Value(false),
       ),
     );
+    debugPrint('[purchase] purchase row written');
 
     await (db.update(db.marketplaceListings)..where((l) => l.id.equals(listingId))).write(
       MarketplaceListingsCompanion(
@@ -1163,6 +1224,7 @@ extension CarbonRepositoryWorkflows on CarbonRepository {
         synced: const Value(false),
       ),
     );
+    debugPrint('[purchase] listing quantity updated');
 
     if (status == PurchaseStatus.paid) {
       await _recordCreditTransaction(
@@ -1173,6 +1235,7 @@ extension CarbonRepositoryWorkflows on CarbonRepository {
         txType: 'purchase',
         referenceCode: invoiceNo,
       );
+      debugPrint('[purchase] transaction recorded');
     }
 
     await logAuditAction(
@@ -1182,7 +1245,10 @@ extension CarbonRepositoryWorkflows on CarbonRepository {
       entityId: purchaseId,
       details: {'listingId': listingId, 'quantity': quantity, 'status': status.dbValue},
     );
-    return (await (db.select(db.purchases)..where((p) => p.id.equals(purchaseId))).getSingle());
+    debugPrint('[purchase] audit logged');
+    final saved = await (db.select(db.purchases)..where((p) => p.id.equals(purchaseId))).getSingle();
+    debugPrint('[purchase] done ${saved.invoiceNumber}');
+    return saved;
   }
 
   Future<Purchase> confirmPendingPurchase({required String purchaseId, required String actorId}) async {

@@ -3,6 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../domain/services/authorization_service.dart';
+import '../auth/complete_registration_screen.dart';
+import '../auth/email_otp_screen.dart';
+import '../auth/forgot_password_screen.dart';
 import '../auth/landing_screen.dart';
 import '../auth/login_screen.dart';
 import '../dashboard/society_dashboard_screen.dart';
@@ -29,8 +32,30 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       if (loc == '/landing') {
         return null;
       }
+
+      // A recovery session is locked on the reset screen until the password
+      // is changed; an unverified email is locked on the OTP screen.
+      if (session.passwordRecoveryRequired) {
+        return loc == '/forgot-password' ? null : '/forgot-password';
+      }
+      if (session.needsEmailVerification) {
+        return loc == '/verify-email' ? null : '/verify-email';
+      }
+
+      // The reset flow starts from the login screen without a session.
+      if (loc == '/forgot-password') {
+        return session.isAuthenticated ? '/' : null;
+      }
+      if (loc == '/verify-email') {
+        return session.isAuthenticated ? '/' : '/login';
+      }
+
       if (!session.isAuthenticated) {
         return loc == '/login' ? null : '/login';
+      }
+      // OAuth sign-ups must pick a role before anything else.
+      if (session.needsRegistrationCompletion) {
+        return loc == '/complete-registration' ? null : '/complete-registration';
       }
       if (session.role.requiresSociety && !session.hasSociety) {
         return loc == '/society-onboarding' ? null : '/society-onboarding';
@@ -44,33 +69,31 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       return null;
     },
     routes: [
+      GoRoute(path: '/landing', builder: (_, _) => const LandingScreen()),
+      GoRoute(path: '/login', builder: (_, _) => const LoginScreen()),
       GoRoute(
-        path: '/landing',
-        builder: (_, _) => const LandingScreen(),
+        path: '/complete-registration',
+        builder: (_, _) => const CompleteRegistrationScreen(),
       ),
+      GoRoute(path: '/verify-email', builder: (_, _) => const EmailOtpScreen()),
       GoRoute(
-        path: '/login',
-        builder: (_, _) => const LoginScreen(),
+        path: '/forgot-password',
+        builder: (_, _) => const ForgotPasswordScreen(),
       ),
       GoRoute(
         path: '/society-onboarding',
         builder: (_, _) => const SocietyOnboardingScreen(),
       ),
-      GoRoute(
-        path: '/',
-        builder: (_, _) => const MainShell(),
-      ),
+      GoRoute(path: '/', builder: (_, _) => const MainShell()),
       GoRoute(
         path: '/house/:houseId',
-        builder: (_, state) => HouseDetailScreen(
-          houseId: state.pathParameters['houseId']!,
-        ),
+        builder: (_, state) =>
+            HouseDetailScreen(houseId: state.pathParameters['houseId']!),
       ),
       GoRoute(
         path: '/house/:houseId/add-tree',
-        builder: (_, state) => AddEditTreeScreen(
-          houseId: state.pathParameters['houseId']!,
-        ),
+        builder: (_, state) =>
+            AddEditTreeScreen(houseId: state.pathParameters['houseId']!),
       ),
       GoRoute(
         path: '/house/:houseId/edit-tree/:treeId',
@@ -81,15 +104,13 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/tree/:treeId',
-        builder: (_, state) => TreeDetailScreen(
-          treeId: state.pathParameters['treeId']!,
-        ),
+        builder: (_, state) =>
+            TreeDetailScreen(treeId: state.pathParameters['treeId']!),
       ),
       GoRoute(
         path: '/tree/:treeId/measure',
-        builder: (_, state) => MeasureTreeScreen(
-          treeId: state.pathParameters['treeId']!,
-        ),
+        builder: (_, state) =>
+            MeasureTreeScreen(treeId: state.pathParameters['treeId']!),
       ),
       GoRoute(
         path: '/credits-info',
@@ -97,9 +118,8 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/pool/:poolId',
-        builder: (_, state) => PoolDashboardScreen(
-          poolId: state.pathParameters['poolId']!,
-        ),
+        builder: (_, state) =>
+            PoolDashboardScreen(poolId: state.pathParameters['poolId']!),
       ),
       GoRoute(
         path: '/group/:societyId',

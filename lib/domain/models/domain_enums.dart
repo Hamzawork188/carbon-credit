@@ -3,6 +3,7 @@ enum UserRole {
   societyAdmin('society_admin', 'Group / Estate Admin'),
   poolAdmin('pool_admin', 'Pool Admin'),
   resident('resident', 'Resident'),
+  commercial('commercial', 'Commercial'),
   environmentalOfficer('environmental_officer', 'Environmental Officer'),
   carbonCreditBuyer('carbon_credit_buyer', 'Carbon Credit Buyer');
 
@@ -16,12 +17,18 @@ enum UserRole {
   bool get isAdmin => this == societyAdmin || this == superAdmin;
   bool get isOfficer => this == environmentalOfficer;
   bool get isResident => this == resident;
+  bool get isCommercial => this == commercial;
+
+  /// Residents and commercial businesses follow the same society-bound
+  /// submission flow (unit application, tree requests, complaints).
+  bool get isResidentLike => this == resident || this == commercial;
   bool get isBuyer => this == carbonCreditBuyer;
 
   /// Whether the user belongs to a specific Group / Estate (Super Admin, Pool Admin & Buyer are not bound to one society).
   bool get requiresSociety =>
       this == societyAdmin ||
       this == resident ||
+      this == commercial ||
       this == environmentalOfficer;
 
   /// Whether the user is scoped to a Pool.
@@ -50,13 +57,14 @@ enum UserRole {
 
   bool get canBrowseMarketplace => true;
 
-  bool get canPurchaseCredits =>
-      this == carbonCreditBuyer || this == superAdmin;
+  /// Only verified Carbon Credit Buyers may buy credits. Super Admin governs
+  /// the platform and must not hold a commercial interest in its marketplace.
+  bool get canPurchaseCredits => this == carbonCreditBuyer;
 
   /// Only Residents and Carbon Credit Buyers have public self-registration.
   /// Society Admins and Environmental Officers are created exclusively by Super Admin.
   bool get canPublicSelfRegister =>
-      this == resident || this == carbonCreditBuyer;
+      this == resident || this == commercial || this == carbonCreditBuyer;
 
   static UserRole fromDb(String value) {
     return UserRole.values.firstWhere(
@@ -68,6 +76,8 @@ enum UserRole {
 
 enum UnitType {
   home('home', 'Home'),
+  shop('shop', 'Shop'),
+  office('office', 'Office'),
   factory('factory', 'Factory');
 
   const UnitType(this.dbValue, this.label);
@@ -225,6 +235,7 @@ enum MeasurementMethod {
   manual('manual', 'Manual'),
   tape('tape', 'Tape'),
   angle('angle', 'Angle Tool'),
+  guided('guided', 'Guided Camera'),
   ar('ar', 'AR'),
   ai('ai', 'AI');
 

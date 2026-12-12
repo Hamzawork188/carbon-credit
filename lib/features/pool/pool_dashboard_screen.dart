@@ -359,8 +359,8 @@ class _PoolGroupCard extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  const Icon(Icons.location_city_outlined,
-                      color: AppTheme.forestPrimary),
+                  Icon(Icons.location_city_outlined,
+                      color: AppTheme.accentOf(context)),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Column(

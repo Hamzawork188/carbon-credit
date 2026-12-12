@@ -18,6 +18,7 @@ values
   ('super_admin', 'Super Admin', 'Full platform oversight, society approvals, users, marketplace & audit governance'),
   ('society_admin', 'Society Admin', 'Manages assigned society, residents, officers, areas, emissions, projects & listings'),
   ('resident', 'Resident', 'Views personal/society dashboards, submits tree requests, adopts trees & files complaints'),
+  ('commercial', 'Commercial', 'Commercial unit owner/tenant (shop, office, factory) linked to a society; submits unit applications, tree requests & complaints'),
   ('environmental_officer', 'Environmental Officer', 'Manages areas, verifies tree requests, inspects trees & records emissions'),
   ('carbon_credit_buyer', 'Carbon Credit Buyer', 'Browses verified marketplace listings, purchases credits, views invoices & retirements')
 on conflict (id) do nothing;
@@ -46,6 +47,7 @@ create table if not exists public.users (
   society_id uuid references public.societies(id) on delete set null,
   status text not null default 'active' check (status in ('active', 'suspended', 'pending_verification')),
   email_verified boolean not null default false,
+  email_reverified_at timestamptz,
   organization_name text not null default '',
   buyer_verified boolean not null default false,
   created_at timestamptz not null default now(),
@@ -56,7 +58,9 @@ alter table public.users
   add column if not exists username text,
   add column if not exists status text not null default 'active',
   add column if not exists email_verified boolean not null default false,
+  add column if not exists email_reverified_at timestamptz,
   add column if not exists organization_name text not null default '',
+  add column if not exists business_type text not null default '',
   add column if not exists buyer_type text not null default 'individual',
   add column if not exists country text not null default 'Pakistan',
   add column if not exists address text not null default '',
@@ -69,7 +73,7 @@ begin
   alter table public.users drop constraint if exists users_role_check;
   alter table public.users
     add constraint users_role_check
-    check (role in ('super_admin', 'society_admin', 'resident', 'environmental_officer', 'carbon_credit_buyer'));
+    check (role in ('super_admin', 'society_admin', 'pool_admin', 'resident', 'commercial', 'environmental_officer', 'carbon_credit_buyer'));
 exception when others then
   null;
 end $$;
@@ -99,6 +103,19 @@ alter table public.houses
   add column if not exists rejection_reason text,
   add column if not exists testing_identity_skipped boolean not null default false,
   add column if not exists created_by uuid references public.users(id) on delete set null;
+
+alter table public.houses
+  add column if not exists type text not null default 'home';
+
+do $$
+begin
+  alter table public.houses drop constraint if exists houses_type_check;
+  alter table public.houses
+    add constraint houses_type_check
+    check (type in ('home', 'shop', 'office', 'factory'));
+exception when others then
+  null;
+end $$;
 
 create table if not exists public.house_members (
   house_id uuid not null references public.houses(id) on delete cascade,
@@ -864,11 +881,11 @@ begin
     raise exception 'User account is suspended or inactive';
   end if;
 
-  if v_buyer.role not in ('carbon_credit_buyer', 'super_admin') then
+  if v_buyer.role <> 'carbon_credit_buyer' then
     raise exception 'Only verified buyers can purchase credits';
   end if;
 
-  if not v_buyer.buyer_verified and v_buyer.role <> 'super_admin' then
+  if not v_buyer.buyer_verified then
     raise exception 'Buyer verification is required before purchasing credits';
   end if;
 
@@ -944,6 +961,47 @@ begin
 end;
 $$;
 
+-- Separation of duties: only a verified Carbon Credit Buyer may create a
+-- purchase. Guards against any RPC/RLS path that forgets the role check.
+create or replace function public.guard_marketplace_purchase_buyer()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_role text;
+  v_status text;
+  v_verified boolean;
+begin
+  select role, status, buyer_verified
+    into v_role, v_status, v_verified
+  from public.users
+  where id = new.buyer_id;
+
+  if v_role is null then
+    raise exception 'Buyer profile not found';
+  end if;
+  if v_status <> 'active' then
+    raise exception 'Buyer account is suspended or inactive';
+  end if;
+  if v_role <> 'carbon_credit_buyer' then
+    raise exception 'Only Carbon Credit Buyers can purchase credits';
+  end if;
+  if not coalesce(v_verified, false) then
+    raise exception 'Buyer verification is required before purchasing credits';
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_guard_marketplace_purchase_buyer on public.purchases;
+create trigger trg_guard_marketplace_purchase_buyer
+  before insert on public.purchases
+  for each row
+  execute function public.guard_marketplace_purchase_buyer();
+
 -- ============================================================================
 -- 8. ROW-LEVEL SECURITY (RLS) POLICIES
 -- ============================================================================
@@ -1002,8 +1060,8 @@ create policy "societies_select" on public.societies
   for select to authenticated
   using (
     id = (select public.current_user_society_id())
+    or status = 'approved'
     or (select public.current_user_role()) = 'super_admin'
-    or ((select public.current_user_role()) = 'carbon_credit_buyer' and status = 'approved')
   );
 
 create policy "societies_insert" on public.societies
@@ -1032,7 +1090,7 @@ create policy "users_insert_self" on public.users
   for insert to authenticated
   with check (
     id = auth.uid()
-    and role in ('resident', 'carbon_credit_buyer')
+    and role in ('resident', 'commercial', 'carbon_credit_buyer')
   );
 
 -- Every Supabase Auth sign-up must get a public.users profile, otherwise the
@@ -1048,10 +1106,16 @@ declare
   v_role text;
   v_name text;
   v_username text;
+  v_buyer_type text;
 begin
   v_role := coalesce(new.raw_user_meta_data->>'role', 'resident');
-  if v_role not in ('resident', 'carbon_credit_buyer') then
+  if v_role not in ('resident', 'commercial', 'carbon_credit_buyer') then
     v_role := 'resident';
+  end if;
+
+  v_buyer_type := coalesce(new.raw_user_meta_data->>'buyer_type', 'individual');
+  if v_buyer_type not in ('individual', 'company', 'organization') then
+    v_buyer_type := 'individual';
   end if;
 
   v_name := coalesce(
@@ -1070,17 +1134,28 @@ begin
   end if;
 
   insert into public.users (
-    id, username, name, email, phone, role, status, email_verified, buyer_type
+    id, username, name, email, phone, role, status, email_verified,
+    organization_name, business_type, buyer_type, country, address,
+    contact_person
   ) values (
     new.id,
     v_username,
     v_name,
     lower(new.email),
-    coalesce(new.phone, ''),
+    coalesce(
+      nullif(trim(new.raw_user_meta_data->>'phone'), ''),
+      new.phone,
+      ''
+    ),
     v_role,
     'active',
     new.email_confirmed_at is not null,
-    'individual'
+    coalesce(new.raw_user_meta_data->>'organization_name', ''),
+    coalesce(new.raw_user_meta_data->>'business_type', ''),
+    v_buyer_type,
+    coalesce(nullif(new.raw_user_meta_data->>'country', ''), 'Pakistan'),
+    coalesce(new.raw_user_meta_data->>'address', ''),
+    coalesce(new.raw_user_meta_data->>'contact_person', '')
   )
   on conflict (id) do nothing;
 
@@ -1100,10 +1175,19 @@ security definer
 set search_path = public
 as $$
 begin
+  perform set_config('app.bypass_privilege_check', 'true', true);
+
   update public.users
   set email_verified = new.email_confirmed_at is not null,
+      email_reverified_at = case
+        when new.email_confirmed_at is not null
+          then coalesce(email_reverified_at, now())
+        else email_reverified_at
+      end,
       updated_at = now()
   where id = new.id;
+
+  perform set_config('app.bypass_privilege_check', 'false', true);
   return new;
 end;
 $$;
@@ -1112,6 +1196,75 @@ drop trigger if exists on_auth_user_confirmed on auth.users;
 create trigger on_auth_user_confirmed
 after update of email_confirmed_at on auth.users
 for each row execute function public.handle_auth_user_confirmed();
+
+-- Marks the current user's email as verified after a successful email OTP.
+-- `amr` proves the current session was created by an OTP, not just a password.
+create or replace function public.mark_my_email_verified()
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_otp boolean := false;
+  v_amr jsonb;
+  v_session_id uuid;
+begin
+  if auth.uid() is null then
+    raise exception 'Not authenticated';
+  end if;
+
+  -- Supabase versions differ: `amr` may be a single object or an array.
+  v_amr := auth.jwt() -> 'amr';
+  if jsonb_typeof(v_amr) = 'array' then
+    select exists (
+      select 1
+      from jsonb_array_elements(v_amr) as e
+      where e ->> 'method' = 'otp'
+    ) into v_otp;
+  elsif jsonb_typeof(v_amr) = 'object' then
+    v_otp := (v_amr ->> 'method') = 'otp';
+  end if;
+
+  if not v_otp then
+    begin
+      v_session_id := nullif(auth.jwt() ->> 'session_id', '')::uuid;
+    exception when others then
+      v_session_id := null;
+    end;
+
+    if v_session_id is not null then
+      select exists (
+        select 1
+        from auth.mfa_amr_claims c
+        where c.session_id = v_session_id
+          and c.authentication_method = 'otp'
+      ) into v_otp;
+    end if;
+  end if;
+
+  if not v_otp then
+    raise exception 'Email OTP verification is required before marking the email verified';
+  end if;
+
+  perform set_config('app.bypass_privilege_check', 'true', true);
+
+  update public.users
+  set email_verified = true,
+      email_reverified_at = now(),
+      updated_at = now()
+  where id = auth.uid();
+
+  if not found then
+    raise exception 'User profile not found';
+  end if;
+
+  perform set_config('app.bypass_privilege_check', 'false', true);
+end;
+$$;
+
+revoke all on function public.mark_my_email_verified() from public, anon;
+grant execute on function public.mark_my_email_verified() to authenticated;
 
 -- Repair any Auth user that predates the trigger.
 insert into public.users (
@@ -1124,15 +1277,19 @@ select
     split_part(coalesce(u.email, ''), '@', 1)
   ),
   lower(u.email),
-  coalesce(u.phone, ''),
+  coalesce(nullif(trim(u.raw_user_meta_data->>'phone'), ''), u.phone, ''),
   case
-    when u.raw_user_meta_data->>'role' in ('resident', 'carbon_credit_buyer')
+    when u.raw_user_meta_data->>'role' in ('resident', 'commercial', 'carbon_credit_buyer')
       then u.raw_user_meta_data->>'role'
     else 'resident'
   end,
   'active',
   u.email_confirmed_at is not null,
-  'individual'
+  case
+    when u.raw_user_meta_data->>'buyer_type' in ('individual', 'company', 'organization')
+      then u.raw_user_meta_data->>'buyer_type'
+    else 'individual'
+  end
 from auth.users u
 left join public.users p on p.id = u.id
 where p.id is null
@@ -1329,6 +1486,110 @@ grant execute on function public.create_staff_account_with_password(
   uuid, text, text, text, text, text, uuid, text
 ) to authenticated;
 
+-- Server-authoritative role / status / buyer-verification changes.
+-- The local cache previously accepted these edits and the next sync silently
+-- reverted them; this RPC is now the only durable path, with an audit trail.
+create or replace function public.admin_update_user_access(
+  p_target_user_id uuid,
+  p_role text default null,
+  p_status text default null,
+  p_buyer_verified boolean default null
+)
+returns public.users
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_actor public.users%rowtype;
+  v_target public.users%rowtype;
+begin
+  if auth.uid() is null then
+    raise exception 'Not authenticated';
+  end if;
+
+  select * into v_actor from public.users where id = auth.uid();
+  if v_actor.id is null or v_actor.status <> 'active' then
+    raise exception 'An active account is required';
+  end if;
+
+  select * into v_target from public.users where id = p_target_user_id;
+  if v_target.id is null then
+    raise exception 'User not found';
+  end if;
+
+  if v_target.id = auth.uid() then
+    raise exception 'You cannot change your own role or status';
+  end if;
+
+  if v_actor.role = 'super_admin' then
+    null;
+  elsif v_actor.role = 'society_admin' then
+    if v_target.society_id is distinct from v_actor.society_id then
+      raise exception 'You can only manage users in your own society';
+    end if;
+    if p_role is not null and p_role not in ('resident', 'commercial') then
+      raise exception 'Society Admin can only assign Resident or Commercial roles';
+    end if;
+    if p_buyer_verified is not null then
+      raise exception 'Only Super Admin can verify buyers';
+    end if;
+  else
+    raise exception 'Only Admin can manage user access';
+  end if;
+
+  if p_role is not null then
+    if not exists (select 1 from public.roles where id = p_role) then
+      raise exception 'Unknown role: %', p_role;
+    end if;
+    if p_role = 'super_admin' and v_actor.role <> 'super_admin' then
+      raise exception 'Only Super Admin can assign the Super Admin role';
+    end if;
+  end if;
+
+  if p_status is not null
+      and p_status not in ('active', 'suspended', 'pending_verification') then
+    raise exception 'Unknown status: %', p_status;
+  end if;
+
+  if p_role is null and p_status is null and p_buyer_verified is null then
+    return v_target;
+  end if;
+
+  perform set_config('app.bypass_privilege_check', 'true', true);
+
+  update public.users
+  set role = coalesce(p_role, role),
+      status = coalesce(p_status, status),
+      buyer_verified = coalesce(p_buyer_verified, buyer_verified),
+      updated_at = now()
+  where id = p_target_user_id
+  returning * into v_target;
+
+  perform set_config('app.bypass_privilege_check', 'false', true);
+
+  insert into public.audit_logs (user_id, action, entity, entity_id, details)
+  values (
+    auth.uid(),
+    'admin_update_user_access',
+    'user',
+    p_target_user_id::text,
+    jsonb_strip_nulls(jsonb_build_object(
+      'role', p_role,
+      'status', p_status,
+      'buyer_verified', p_buyer_verified
+    ))
+  );
+
+  return v_target;
+end;
+$$;
+
+revoke all on function public.admin_update_user_access(uuid, text, text, boolean)
+  from public, anon;
+grant execute on function public.admin_update_user_access(uuid, text, text, boolean)
+  to authenticated;
+
 -- Rollback / account deletion used when staff provisioning partially fails or a
 -- Super Admin removes an account. Deletes both the Auth identity and profile so
 -- no orphaned Auth user is left behind.
@@ -1387,6 +1648,12 @@ begin
   end if;
   if new.buyer_verified is distinct from old.buyer_verified then
     raise exception 'Privilege escalation blocked: users cannot self-verify buyer status';
+  end if;
+  if new.email_verified is distinct from old.email_verified then
+    raise exception 'Privilege escalation blocked: email verification is server-controlled';
+  end if;
+  if new.email_reverified_at is distinct from old.email_reverified_at then
+    raise exception 'Privilege escalation blocked: email verification is server-controlled';
   end if;
   if new.society_id is distinct from old.society_id and public.current_user_role() <> 'society_admin' then
     raise exception 'Society reassignment requires an authorized invite code or Super Admin';
@@ -1475,7 +1742,7 @@ create policy "users_update_self" on public.users
     or (
       society_id = public.current_user_society_id()
       and public.current_user_role() = 'society_admin'
-      and role in ('resident')
+      and role in ('resident', 'commercial')
     )
     or public.current_user_role() = 'super_admin'
   );

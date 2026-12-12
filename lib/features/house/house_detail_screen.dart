@@ -121,7 +121,7 @@ class HouseDetailScreen extends ConsumerWidget {
                   final latest = tree.latestValidMeasurement;
                   final status = tree.status;
                   final statusColor = switch (status) {
-                    TreeStatus.alive => AppTheme.forestPrimary,
+                    TreeStatus.alive => AppTheme.accentOf(context),
                     TreeStatus.dead => Colors.brown,
                     TreeStatus.removed => Colors.red.shade700,
                   };

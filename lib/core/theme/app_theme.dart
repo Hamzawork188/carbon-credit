@@ -17,6 +17,22 @@ class AppTheme {
   static const Color darkCard = Color(0xFF19221C);
   static const Color darkForestAccent = Color(0xFF66BB6A);
 
+  /// Accent colour that stays readable on cards in both themes.
+  /// Use for icons and emphasised text instead of raw [forestPrimary].
+  static Color accentOf(BuildContext context) =>
+      Theme.of(context).brightness == Brightness.dark
+          ? darkForestAccent
+          : forestPrimary;
+
+  /// Soft tinted background for info/success cards — pastel in light theme,
+  /// translucent tint in dark theme.
+  static Color softTint(BuildContext context, Color lightColor) {
+    if (Theme.of(context).brightness == Brightness.dark) {
+      return lightColor.withValues(alpha: 0.16);
+    }
+    return lightColor;
+  }
+
   static ThemeData get lightTheme {
     final colorScheme = ColorScheme.fromSeed(
       seedColor: forestPrimary,
@@ -35,6 +51,13 @@ class AppTheme {
         elevation: 0,
         backgroundColor: forestPrimary,
         foregroundColor: Colors.white,
+        titleTextStyle: TextStyle(
+          color: Colors.white,
+          fontSize: 20,
+          fontWeight: FontWeight.w600,
+        ),
+        iconTheme: IconThemeData(color: Colors.white),
+        actionsIconTheme: IconThemeData(color: Colors.white),
       ),
       cardTheme: CardThemeData(
         elevation: 1,
@@ -103,6 +126,13 @@ class AppTheme {
         elevation: 0,
         backgroundColor: Color(0xFF142419),
         foregroundColor: Colors.white,
+        titleTextStyle: TextStyle(
+          color: Colors.white,
+          fontSize: 20,
+          fontWeight: FontWeight.w600,
+        ),
+        iconTheme: IconThemeData(color: Colors.white),
+        actionsIconTheme: IconThemeData(color: Colors.white),
       ),
       cardTheme: CardThemeData(
         elevation: 1,

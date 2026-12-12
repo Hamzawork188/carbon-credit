@@ -30,7 +30,7 @@ class TreeDetailScreen extends ConsumerWidget {
             data: (tree) {
               final isPoolAdmin = session?.role.isPoolAdmin ?? false;
               final residentLocked =
-                  session?.role == UserRole.resident &&
+                  (session?.role.isResidentLike ?? false) &&
                       tree.verificationStatus == TreeVerificationStatus.verified;
               if (isPoolAdmin || residentLocked || tree.houseId == null) {
                 return const SizedBox.shrink();
@@ -146,7 +146,7 @@ class TreeDetailScreen extends ConsumerWidget {
                           style:
                               Theme.of(context).textTheme.titleMedium?.copyWith(
                                     fontWeight: FontWeight.bold,
-                                    color: AppTheme.forestPrimary,
+                                    color: AppTheme.accentOf(context),
                                   ),
                         ),
                         const SizedBox(height: 8),
@@ -219,7 +219,7 @@ class TreeDetailScreen extends ConsumerWidget {
                 ...tree.allMeasurements.map(
                   (m) => Card(
                     color: m.flag != MeasurementFlag.none
-                        ? Colors.amber.shade50
+                        ? AppTheme.softTint(context, Colors.amber.shade50)
                         : null,
                     child: ListTile(
                       title: Text(
@@ -317,7 +317,7 @@ class _HistoryChart extends StatelessWidget {
           LineChartBarData(
             spots: spots,
             isCurved: true,
-            color: AppTheme.forestPrimary,
+            color: AppTheme.accentOf(context),
             barWidth: 3,
             dotData: const FlDotData(show: true),
           ),

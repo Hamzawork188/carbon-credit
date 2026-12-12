@@ -22,65 +22,67 @@ class AreasAndRequestsScreen extends ConsumerStatefulWidget {
       _AreasAndRequestsScreenState();
 }
 
-class _AreasAndRequestsScreenState
-    extends ConsumerState<AreasAndRequestsScreen>
-    with SingleTickerProviderStateMixin {
-  late final TabController _tabController;
-
-  @override
-  void initState() {
-    super.initState();
-    _tabController = TabController(
-      length: 4,
-      vsync: this,
-      initialIndex: widget.initialTab.clamp(0, 3),
-    );
-  }
-
-  @override
-  void dispose() {
-    _tabController.dispose();
-    super.dispose();
-  }
-
+class _AreasAndRequestsScreenState extends ConsumerState<AreasAndRequestsScreen> {
   @override
   Widget build(BuildContext context) {
     final session = ref.watch(sessionProvider).value;
     final society = session?.society;
+    final isStaff = session?.role.canVerifyTrees ?? false;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Green Areas & Field Workflows'),
-        bottom: TabBar(
-          controller: _tabController,
-          isScrollable: true,
-          labelColor: Colors.white,
-          unselectedLabelColor: Colors.white70,
-          indicatorColor: Colors.white,
-          tabs: const [
+    // Residents / commercial members only see their own requests and their own
+    // complaints. Society-wide area and inspection lists stay staff-only.
+    final tabs = isStaff
+        ? const [
             Tab(icon: Icon(Icons.assignment_turned_in), text: 'Tree Requests'),
             Tab(icon: Icon(Icons.nature_people), text: 'Parks & Areas'),
-            Tab(icon: Icon(Icons.medical_services_outlined), text: 'Inspections'),
-            Tab(icon: Icon(Icons.report_problem_outlined), text: 'Complaints'),
-          ],
-        ),
-      ),
-      body: society == null
-          ? const Center(
-              child: Padding(
-                padding: EdgeInsets.all(24),
-                child: Text('Join or select a housing society first.'),
-              ),
-            )
-          : TabBarView(
-              controller: _tabController,
-              children: const [
-                _TreeRequestsTab(),
-                _SocietyAreasTab(),
-                _InspectionsTab(),
-                _ComplaintsTab(),
-              ],
+            Tab(
+              icon: Icon(Icons.medical_services_outlined),
+              text: 'Inspections',
             ),
+            Tab(icon: Icon(Icons.report_problem_outlined), text: 'Complaints'),
+          ]
+        : const [
+            Tab(icon: Icon(Icons.assignment_turned_in), text: 'My Requests'),
+            Tab(icon: Icon(Icons.report_problem_outlined), text: 'My Complaints'),
+          ];
+
+    final views = isStaff
+        ? const <Widget>[
+            _TreeRequestsTab(),
+            _SocietyAreasTab(),
+            _InspectionsTab(),
+            _ComplaintsTab(),
+          ]
+        : const <Widget>[
+            _TreeRequestsTab(),
+            _ComplaintsTab(),
+          ];
+
+    final initial = widget.initialTab.clamp(0, tabs.length - 1);
+
+    return DefaultTabController(
+      length: tabs.length,
+      initialIndex: initial,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('Green Areas & Field Workflows'),
+          bottom: TabBar(
+            isScrollable: true,
+            labelColor: Colors.white,
+            unselectedLabelColor: Colors.white70,
+            indicatorColor: Colors.white,
+            tabs: tabs,
+          ),
+        ),
+        body: society == null
+            ? const Center(
+                child: Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Text('Join or select a housing society first.'),
+                ),
+              )
+            : TabBarView(children: views),
+      ),
     );
   }
 }
@@ -100,7 +102,7 @@ class _TreeRequestsTab extends ConsumerWidget {
         .toList();
     final areas = await ref.read(societyAreasProvider.future);
     if (!context.mounted) return;
-    if (session?.role == UserRole.resident && houses.isEmpty) {
+    if ((session?.role.isResidentLike ?? false) && houses.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
