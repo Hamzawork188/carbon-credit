@@ -1,4 +1,4 @@
-﻿import 'package:carbon_credit/data/local/app_database.dart';
+import 'package:carbon_credit/data/local/app_database.dart';
 import 'package:carbon_credit/data/repositories/carbon_repository.dart';
 import 'package:carbon_credit/domain/models/domain_enums.dart';
 import 'package:carbon_credit/features/providers/app_providers.dart';
@@ -11,7 +11,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
-  testWidgets('Super Admin provisions a staff account through the dialog', (tester) async {
+  testWidgets('Super Admin provisions a staff account through the dialog', (
+    tester,
+  ) async {
     final db = AppDatabase(NativeDatabase.memory());
     addTearDown(() => db.close());
 
@@ -37,7 +39,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Platform Console'));
+    await tester.tap(find.text('Admin'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Users & Roles'));
     await tester.pumpAndSettle();
@@ -58,14 +60,8 @@ void main() {
       find.widgetWithText(TextField, 'Email Address *'),
       'widget.qa@carbonplatform.test',
     );
-    await tester.enterText(
-      find.byType(PasswordField).at(0),
-      'WidgetQA@12345',
-    );
-    await tester.enterText(
-      find.byType(PasswordField).at(1),
-      'WidgetQA@12345',
-    );
+    await tester.enterText(find.byType(PasswordField).at(0), 'WidgetQA@12345');
+    await tester.enterText(find.byType(PasswordField).at(1), 'WidgetQA@12345');
     await tester.pump();
 
     await tester.tap(find.widgetWithText(FilledButton, 'Create Staff'));
@@ -79,4 +75,3 @@ void main() {
     expect(find.text('Provision Society Staff Account'), findsNothing);
   });
 }
-

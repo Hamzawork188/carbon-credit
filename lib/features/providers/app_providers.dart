@@ -5,6 +5,7 @@ import 'package:flutter/material.dart' hide Notification;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' hide User;
+import 'package:supabase_flutter/supabase_flutter.dart' as supabase_auth;
 import 'package:uuid/uuid.dart';
 
 import '../../core/utils/password_hasher.dart';
@@ -13,10 +14,12 @@ import '../../data/local/database_connection.dart';
 import '../../data/repositories/carbon_repository.dart';
 import '../../data/repositories/carbon_repository_workflows.dart';
 import '../../data/seed/demo_seed_service.dart';
+import '../../data/sync/realtime_sync_controller.dart';
 import '../../data/sync/supabase_sync_service.dart';
 import '../../domain/models/carbon_calculation.dart';
 import '../../domain/models/domain_enums.dart';
 import '../../domain/models/tree_summary.dart';
+import '../../domain/services/authorization_service.dart';
 import '../auth/auth_flow.dart';
 import '../reports/report_service.dart';
 
@@ -93,6 +96,9 @@ final themeModeProvider = NotifierProvider<ThemeModeNotifier, ThemeMode>(
 
 class LocaleNotifier extends Notifier<Locale> {
   static const _prefKey = 'app_locale_code';
+
+  String _userKey(String userId) => '${_prefKey}_$userId';
+
   @override
   Locale build() {
     _loadSavedLocale();
@@ -101,7 +107,19 @@ class LocaleNotifier extends Notifier<Locale> {
 
   Future<void> _loadSavedLocale() async {
     final prefs = await SharedPreferences.getInstance();
-    final code = prefs.getString(_prefKey);
+    final userId = prefs.getString('active_user_id');
+    final code =
+        (userId != null ? prefs.getString(_userKey(userId)) : null) ??
+        prefs.getString(_prefKey);
+    if (code == 'ur' || code == 'en') state = Locale(code!);
+  }
+
+  /// Re-applies the language saved for the account that just signed in.
+  Future<void> loadForUser(String? userId) async {
+    final prefs = await SharedPreferences.getInstance();
+    final code =
+        (userId != null ? prefs.getString(_userKey(userId)) : null) ??
+        prefs.getString(_prefKey);
     if (code == 'ur' || code == 'en') state = Locale(code!);
   }
 
@@ -109,6 +127,10 @@ class LocaleNotifier extends Notifier<Locale> {
     state = locale;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_prefKey, locale.languageCode);
+    final userId = prefs.getString('active_user_id');
+    if (userId != null) {
+      await prefs.setString(_userKey(userId), locale.languageCode);
+    }
   }
 }
 
@@ -126,6 +148,30 @@ final refreshCounterProvider = NotifierProvider<RefreshNotifier, int>(
   RefreshNotifier.new,
 );
 
+/// Live-update engine. Watched once by [MainShell]; subscribes to Supabase
+/// Realtime for the signed-in user, pulls changed rows into the local cache and
+/// bumps [refreshCounterProvider] so every screen updates without a re-login.
+final realtimeSyncProvider = Provider<RealtimeSyncController>((ref) {
+  final controller = RealtimeSyncController(
+    sync: ref.watch(syncServiceProvider),
+    onChanged: () => ref.read(refreshCounterProvider.notifier).bump(),
+  );
+  ref.listen<AsyncValue<SessionState>>(sessionProvider, (_, next) {
+    final session = next.value;
+    unawaited(ref.read(localeProvider.notifier).loadForUser(session?.user?.id));
+    unawaited(
+      controller.updateSession(
+        authenticated: session?.isAuthenticated ?? false,
+        userId: session?.user?.id,
+        societyId: session?.society?.id,
+        initialSyncComplete: session?.initialCloudSyncComplete ?? false,
+      ),
+    );
+  }, fireImmediately: true);
+  ref.onDispose(controller.dispose);
+  return controller;
+});
+
 // --- Auth & Session Management ---
 
 class SessionState {
@@ -137,6 +183,7 @@ class SessionState {
     this.pendingEmailVerificationPurpose,
     this.passwordRecoveryRequired = false,
     this.passwordRecoveryEmail,
+    this.initialCloudSyncComplete = false,
   });
 
   final User? user;
@@ -151,6 +198,7 @@ class SessionState {
   /// True after a recovery OTP was accepted and before a new password is set.
   final bool passwordRecoveryRequired;
   final String? passwordRecoveryEmail;
+  final bool initialCloudSyncComplete;
 
   bool get needsEmailVerification =>
       pendingEmailVerificationEmail != null && !passwordRecoveryRequired;
@@ -189,6 +237,10 @@ class AuthOutcome {
 class SessionNotifier extends AsyncNotifier<SessionState> {
   static const _activeUserKey = 'active_user_id';
   static const _uuid = Uuid();
+  StreamSubscription<AuthState>? _authSubscription;
+  String? _hydratingAuthUserId;
+  bool _manualAuthRequestInFlight = false;
+  bool _signingOut = false;
 
   @override
   Future<SessionState> build() async {
@@ -198,6 +250,22 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
     final syncService = ref.read(syncServiceProvider);
     final prefs = await SharedPreferences.getInstance();
     debugPrint('[session] prefs loaded @ ${stopwatch.elapsedMilliseconds}ms');
+
+    if (supabase != null && _authSubscription == null) {
+      _authSubscription = supabase.auth.onAuthStateChange.listen((change) {
+        final event = change.event;
+        if (event == AuthChangeEvent.signedIn ||
+            event == AuthChangeEvent.userUpdated) {
+          final changedUser = change.session?.user;
+          if (changedUser != null && !_manualAuthRequestInFlight) {
+            unawaited(_handleAuthUser(changedUser));
+          }
+        } else if (event == AuthChangeEvent.signedOut && !_signingOut) {
+          unawaited(_handleExternalSignOut());
+        }
+      });
+      ref.onDispose(() => _authSubscription?.cancel());
+    }
 
     // A recovery session must never reach the dashboard before the password
     // is changed. This flag is persisted so app restarts keep the gate.
@@ -231,14 +299,11 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
       // verification, role, status and society membership.
       if (authUser == null) return const SessionState();
 
-      try {
-        await syncService
-            .pullUserProfileAndSociety(authUser.id)
-            .timeout(const Duration(seconds: 10));
-      } catch (e) {
-        debugPrint('[session] cloud profile refresh failed: $e');
-      }
       user = await repo.getUserById(authUser.id);
+      if (user == null) {
+        await syncService.pullUserProfileAndSociety(authUser.id);
+        user = await repo.getUserById(authUser.id);
+      }
       if (user == null) return const SessionState();
 
       if (authUser.emailConfirmedAt == null || !user.emailVerified) {
@@ -263,23 +328,69 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
       user = null;
     }
 
-    Society? society;
-    if (user?.societyId != null) {
-      society = await repo.getSociety(user!.societyId!);
-    }
-    Pool? pool;
-    if (user?.poolId != null) {
-      pool = await repo.getPool(user!.poolId!);
-    } else if (society?.poolId != null) {
+    final related = await Future.wait<Object?>([
+      if (user?.societyId != null) repo.getSociety(user!.societyId!),
+      if (user?.poolId != null) repo.getPool(user!.poolId!),
+    ]);
+    final society = user?.societyId == null ? null : related.first as Society?;
+    Pool? pool = user?.poolId == null ? null : related.last as Pool?;
+    if (pool == null && society?.poolId != null) {
       pool = await repo.getPool(society!.poolId!);
     }
     debugPrint('[session] restored in ${stopwatch.elapsedMilliseconds}ms');
 
-    return SessionState(user: user, society: society, pool: pool);
+    final restored = SessionState(user: user, society: society, pool: pool);
+    return restored;
+  }
+
+  Future<void> _handleAuthUser(supabase_auth.User authUser) async {
+    if (_hydratingAuthUserId == authUser.id ||
+        state.value?.user?.id == authUser.id)
+      return;
+    _hydratingAuthUserId = authUser.id;
+    try {
+      final sync = ref.read(syncServiceProvider);
+      final repo = ref.read(repositoryProvider);
+      await sync.pullUserProfileAndSociety(authUser.id);
+      final user = await repo.getUserById(authUser.id);
+      if (user == null) return;
+      if (UserAccountStatus.fromDb(user.status) ==
+          UserAccountStatus.suspended) {
+        state = const AsyncData(SessionState());
+        await ref.read(supabaseClientProvider)?.auth.signOut();
+        return;
+      }
+      final related = await Future.wait<Object?>([
+        if (user.societyId != null) repo.getSociety(user.societyId!),
+        if (user.poolId != null) repo.getPool(user.poolId!),
+      ]);
+      final society = user.societyId == null ? null : related.first as Society?;
+      var pool = user.poolId == null ? null : related.last as Pool?;
+      if (pool == null && society?.poolId != null) {
+        pool = await repo.getPool(society!.poolId!);
+      }
+      if (authUser.emailConfirmedAt == null || !user.emailVerified) {
+        state = AsyncData(
+          SessionState(
+            pendingEmailVerificationEmail: authUser.email ?? user.emailOrPhone,
+            pendingEmailVerificationPurpose: EmailOtpPurpose.emailStepUp,
+          ),
+        );
+      } else {
+        state = AsyncData(
+          SessionState(user: user, society: society, pool: pool),
+        );
+      }
+    } catch (e) {
+      debugPrint('[session] auth update failed: $e');
+    } finally {
+      if (_hydratingAuthUserId == authUser.id) _hydratingAuthUserId = null;
+    }
   }
 
   Future<AuthOutcome> signInWithSupabaseEmail({
     required String email,
+    String username = '',
     required String password,
     required bool isSignUp,
     required String name,
@@ -289,6 +400,11 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
     String organizationName = '',
     String businessType = '',
     String country = 'Pakistan',
+    String region = '',
+    String district = '',
+    String city = '',
+    String? societyId,
+    String jurisdictionType = 'society',
     String address = '',
     String contactPerson = '',
   }) async {
@@ -309,6 +425,25 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
         'Enter a valid email address to create an account.',
       );
     }
+    if (isSignUp && !contact.trim().toLowerCase().endsWith('@gmail.com')) {
+      return const AuthOutcome.failure(
+        'Use a Gmail address ending in @gmail.com to sign up.',
+      );
+    }
+    if (isSignUp &&
+        !RegExp(r'^[a-zA-Z0-9._]{6,30}$').hasMatch(username.trim())) {
+      return const AuthOutcome.failure(
+        'Use a username with 6–30 letters, numbers, dots or underscores.',
+      );
+    }
+    if (isSignUp &&
+        role.isResidentLike &&
+        jurisdictionType == 'society' &&
+        (societyId == null || societyId.trim().isEmpty)) {
+      return const AuthOutcome.failure(
+        'Choose your society or select the government / public area option.',
+      );
+    }
     // Staff sign in with a username; Supabase Auth needs the mapped email.
     // Sign-up must use the typed address, never a resolved demo account.
     final resolvedEmail = contact.contains('@')
@@ -324,20 +459,32 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
     debugPrint(
       '[login] resolved identifier @ ${stopwatch.elapsedMilliseconds}ms',
     );
+    var usernameConflict = false;
     try {
       if (isSignUp) {
+        final usernameAvailable = await supabase.rpc(
+          'is_username_available',
+          params: {'p_username': username.trim().toLowerCase()},
+        );
+        usernameConflict = usernameAvailable != true;
         final response = await supabase.auth
             .signUp(
               email: loginEmail,
               password: password,
               data: {
                 'name': name.trim(),
+                'username': username.trim().toLowerCase(),
                 'role': role.dbValue,
                 'phone': phone.trim(),
                 'organization_name': organizationName.trim(),
                 'business_type': businessType.trim(),
                 'buyer_type': buyerType.dbValue,
                 'country': country.trim(),
+                'region': region.trim(),
+                'district': district.trim(),
+                'city': city.trim(),
+                if (societyId != null) 'society_id': societyId,
+                'jurisdiction_type': jurisdictionType,
                 'address': address.trim(),
                 'contact_person': contactPerson.trim(),
               },
@@ -349,6 +496,17 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
         if (response.user == null) {
           return const AuthOutcome.failure(
             'Could not create the account. Please try again.',
+          );
+        }
+
+        // Supabase deliberately returns an empty identities array for an
+        // address that already has an account, instead of exposing an error.
+        // Supabase obscures duplicate addresses by returning no identities.
+        // Report the existing account clearly instead of advancing signup.
+        final repeatedSignup = response.user!.identities?.isEmpty ?? false;
+        if (repeatedSignup) {
+          return const AuthOutcome.failure(
+            'An account with this Gmail already exists. Sign in or use another Gmail address.',
           );
         }
 
@@ -371,19 +529,22 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
         );
         return AuthOutcome.emailVerificationRequired(
           loginEmail,
-          notice: 'We sent a 6-digit verification code to $loginEmail.',
+          notice:
+              'We sent a 6-digit verification code to $loginEmail. Check your Spam/Junk folder if it is not in your inbox.',
         );
       }
 
+      _manualAuthRequestInFlight = true;
       final response = await supabase.auth
           .signInWithPassword(email: loginEmail, password: password)
           .timeout(const Duration(seconds: 30));
       debugPrint('[login] supabase.auth @ ${stopwatch.elapsedMilliseconds}ms');
 
       if (response.user == null) {
+        _manualAuthRequestInFlight = false;
         return const AuthOutcome.failure('Sign-in failed.');
       }
-      return await _completeCloudLogin(
+      final outcome = await _completeCloudLogin(
         authUserId: response.user!.id,
         fallbackName: name,
         contact: loginEmail,
@@ -394,11 +555,36 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
         organizationName: organizationName,
         businessType: businessType,
         country: country,
+        region: region,
+        district: district,
+        city: city,
+        jurisdictionType: jurisdictionType,
         address: address,
         contactPerson: contactPerson,
       );
+      _manualAuthRequestInFlight = false;
+      return outcome;
     } on AuthException catch (e) {
+      _manualAuthRequestInFlight = false;
       final message = e.message.toLowerCase();
+      if (isSignUp &&
+          (message.contains('username') || message.contains('unique'))) {
+        return const AuthOutcome.failure(
+          'Username already taken. Try a unique username.',
+        );
+      }
+      if (isSignUp &&
+          (message.contains('already registered') ||
+              message.contains('already exists'))) {
+        return const AuthOutcome.failure(
+          'An account with this Gmail already exists. Sign in or use another Gmail address.',
+        );
+      }
+      if (isSignUp && usernameConflict) {
+        return const AuthOutcome.failure(
+          'Username already taken. Try a unique username.',
+        );
+      }
       if (e.code == 'email_not_confirmed' ||
           message.contains('not confirmed')) {
         try {
@@ -426,10 +612,12 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
       }
       return AuthOutcome.failure(e.message);
     } on TimeoutException {
+      _manualAuthRequestInFlight = false;
       return const AuthOutcome.failure(
         'The server did not respond. Check your connection and try again.',
       );
     } catch (e) {
+      _manualAuthRequestInFlight = false;
       return AuthOutcome.failure('Sign-in failed: $e');
     }
   }
@@ -488,6 +676,10 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
         organizationName: (meta['organization_name'] as String?) ?? '',
         businessType: (meta['business_type'] as String?) ?? '',
         country: (meta['country'] as String?) ?? 'Pakistan',
+        region: (meta['region'] as String?) ?? '',
+        district: (meta['district'] as String?) ?? '',
+        city: (meta['city'] as String?) ?? '',
+        jurisdictionType: (meta['jurisdiction_type'] as String?) ?? 'society',
         address: (meta['address'] as String?) ?? '',
         contactPerson: (meta['contact_person'] as String?) ?? '',
         emailOtpVerified: true,
@@ -503,11 +695,32 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
     }
   }
 
+  final List<DateTime> _otpSendTimestamps = [];
+
+  String? _checkOtpRateLimit() {
+    final now = DateTime.now();
+    _otpSendTimestamps.removeWhere(
+      (t) => now.difference(t) > const Duration(minutes: 15),
+    );
+    if (_otpSendTimestamps.isNotEmpty &&
+        now.difference(_otpSendTimestamps.last) < const Duration(seconds: 60)) {
+      final wait = 60 - now.difference(_otpSendTimestamps.last).inSeconds;
+      return 'Please wait ${wait}s before requesting another code.';
+    }
+    if (_otpSendTimestamps.length >= 5) {
+      return 'Too many OTP requests. Please wait 15 minutes and try again.';
+    }
+    _otpSendTimestamps.add(now);
+    return null;
+  }
+
   /// Sends a fresh 6-digit code for the current OTP screen.
   Future<String?> resendEmailOtp({
     required String email,
     required EmailOtpPurpose purpose,
   }) async {
+    final rateErr = _checkOtpRateLimit();
+    if (rateErr != null) return rateErr;
     final supabase = ref.read(supabaseClientProvider);
     if (supabase == null) return 'Supabase not initialized.';
     final normalized = email.trim().toLowerCase();
@@ -625,6 +838,10 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
     String organizationName = '',
     String businessType = '',
     String country = 'Pakistan',
+    String region = '',
+    String district = '',
+    String city = '',
+    String jurisdictionType = 'society',
     String address = '',
     String contactPerson = '',
     bool emailOtpVerified = false,
@@ -671,6 +888,10 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
         organizationName: organizationName,
         businessType: businessType,
         country: country,
+        region: region,
+        district: district,
+        city: city,
+        jurisdictionType: jurisdictionType,
         address: address,
         contactPerson: contactPerson,
       );
@@ -715,55 +936,42 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
 
     await prefs.setString(_activeUserKey, user.id);
     await ref.read(emailOtpFlowProvider.notifier).clear();
-    final society = user.societyId != null
-        ? await repo.getSociety(user.societyId!)
+    final signedInUser = user;
+    var initialCloudSyncComplete = false;
+    try {
+      await sync
+          .syncAll(societyId: signedInUser.societyId)
+          .timeout(const Duration(seconds: 15));
+      initialCloudSyncComplete = true;
+    } catch (e) {
+      // Keep sign-in available on a slow or offline connection. The realtime
+      // controller retries after the session is visible.
+      debugPrint('[login] initial data sync deferred: $e');
+    }
+    final activeUser = await repo.getUserById(signedInUser.id) ?? signedInUser;
+    final society = activeUser.societyId != null
+        ? await repo.getSociety(activeUser.societyId!)
         : null;
 
     Pool? pool;
-    if (user.poolId != null) {
-      pool = await repo.getPool(user.poolId!);
+    if (activeUser.poolId != null) {
+      pool = await repo.getPool(activeUser.poolId!);
     } else if (society?.poolId != null) {
       pool = await repo.getPool(society!.poolId!);
     }
 
-    // Hand control back to the UI as soon as the session is usable.
-    state = AsyncData(SessionState(user: user, society: society, pool: pool));
-    debugPrint(
-      '[login] session ready (blocking) @ ${stopwatch.elapsedMilliseconds}ms',
+    // Wait for the first role-scoped pull so the dashboard does not briefly
+    // render as empty and require a manual refresh after a fresh login.
+    state = AsyncData(
+      SessionState(
+        user: activeUser,
+        society: society,
+        pool: pool,
+        initialCloudSyncComplete: initialCloudSyncComplete,
+      ),
     );
-
-    // Catalogs, trees, measurements and notifications warm in the background.
-    unawaited(_warmCloudCaches(user: user, society: society));
+    debugPrint('[login] session ready @ ${stopwatch.elapsedMilliseconds}ms');
     return const AuthOutcome.success();
-  }
-
-  /// Background data warm-up after a successful login. Never blocks the UI.
-  Future<void> _warmCloudCaches({
-    required User user,
-    required Society? society,
-  }) async {
-    final stopwatch = Stopwatch()..start();
-    final sync = ref.read(syncServiceProvider);
-    try {
-      final role = UserRole.fromDb(user.role);
-      if (role == UserRole.superAdmin || user.societyId == null) {
-        final societies = await sync.pullSocieties();
-        await sync.syncAll();
-        // Bounded fan-out: only the society data that dashboards aggregate.
-        await Future.wait(
-          societies.take(3).map((s) => sync.syncAll(societyId: s.id)),
-        );
-      } else {
-        await sync.syncAll(societyId: user.societyId);
-      }
-    } catch (e) {
-      debugPrint('[login] background sync failed: $e');
-    } finally {
-      debugPrint(
-        '[login] background sync finished @ ${stopwatch.elapsedMilliseconds}ms',
-      );
-      ref.read(refreshCounterProvider.notifier).bump();
-    }
   }
 
   /// Starts Google OAuth sign-in. On web this redirects to Google and back;
@@ -791,12 +999,18 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
   /// details server-side via the complete_my_registration RPC.
   Future<AuthOutcome> completeRegistration({
     required String name,
+    required String username,
     required String phone,
     required UserRole role,
     required BuyerType buyerType,
     required String organizationName,
     required String businessType,
     required String country,
+    required String region,
+    required String district,
+    required String city,
+    String? societyId,
+    required String jurisdictionType,
     required String address,
     required String contactPerson,
   }) async {
@@ -810,6 +1024,49 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
       );
     }
     try {
+      final email =
+          supabase.auth.currentUser?.email?.trim().toLowerCase() ?? '';
+      if (!email.endsWith('@gmail.com')) {
+        return const AuthOutcome.failure(
+          'Use a Gmail address ending in @gmail.com to sign up.',
+        );
+      }
+      if (!RegExp(r'^[a-zA-Z0-9._]{6,30}$').hasMatch(username.trim())) {
+        return const AuthOutcome.failure(
+          'Use a username with 6–30 letters, numbers, dots or underscores.',
+        );
+      }
+      final usernameAvailable = await supabase.rpc(
+        'is_username_available',
+        params: {'p_username': username.trim().toLowerCase()},
+      );
+      if (usernameAvailable != true) {
+        return const AuthOutcome.failure(
+          'Username already taken. Try a unique username.',
+        );
+      }
+      await supabase.rpc(
+        'set_registration_username',
+        params: {'p_username': username.trim().toLowerCase()},
+      );
+      if (role.isResidentLike && jurisdictionType == 'society') {
+        if (societyId == null || societyId.trim().isEmpty) {
+          return const AuthOutcome.failure(
+            'Choose your society or select the government / public area option.',
+          );
+        }
+        await supabase.rpc(
+          'set_registration_society',
+          params: {
+            'p_society_id': societyId,
+            'p_role': role.dbValue,
+            'p_country': country.trim(),
+            'p_region': region.trim(),
+            'p_district': district.trim(),
+            'p_city': city.trim(),
+          },
+        );
+      }
       await supabase
           .rpc(
             'complete_my_registration',
@@ -821,6 +1078,10 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
               'p_organization_name': organizationName.trim(),
               'p_business_type': businessType.trim(),
               'p_country': country.trim(),
+              'p_region': region.trim(),
+              'p_district': district.trim(),
+              'p_city': city.trim(),
+              'p_jurisdiction_type': jurisdictionType,
               'p_address': address.trim(),
               'p_contact_person': contactPerson.trim(),
             },
@@ -829,9 +1090,7 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
       final uid = supabase.auth.currentUser?.id;
       if (uid != null) {
         try {
-          await ref
-              .read(syncServiceProvider)
-              .pullUserProfileAndSociety(uid);
+          await ref.read(syncServiceProvider).pullUserProfileAndSociety(uid);
         } catch (_) {}
       }
       ref.invalidateSelf();
@@ -1202,21 +1461,60 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
   }
 
   Future<void> signOut() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_activeUserKey);
-    await prefs.remove(passwordRecoveryPendingKey);
-    await prefs.remove(passwordRecoveryEmailKey);
-    await prefs.remove(pendingEmailKey);
-    await prefs.remove(pendingEmailPurposeKey);
-    await ref.read(emailOtpFlowProvider.notifier).clear();
-    await ref.read(supabaseClientProvider)?.auth.signOut();
+    if (_signingOut) return;
+    _signingOut = true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_activeUserKey);
+      await prefs.remove(passwordRecoveryPendingKey);
+      await prefs.remove(passwordRecoveryEmailKey);
+      await prefs.remove(pendingEmailKey);
+      await prefs.remove(pendingEmailPurposeKey);
+      await ref.read(emailOtpFlowProvider.notifier).clear();
+      try {
+        await ref.read(supabaseClientProvider)?.auth.signOut();
+      } catch (e) {
+        debugPrint('[session] remote sign-out failed: $e');
+      }
+      await _clearSignedOutCache();
+      state = const AsyncData(SessionState());
+    } finally {
+      _signingOut = false;
+    }
+  }
+
+  Future<void> _handleExternalSignOut() async {
+    final current = state.value;
+    if (_signingOut ||
+        current == null ||
+        (!current.isAuthenticated &&
+            !current.needsEmailVerification &&
+            !current.passwordRecoveryRequired)) {
+      return;
+    }
+    _signingOut = true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_activeUserKey);
+      await prefs.remove(passwordRecoveryPendingKey);
+      await prefs.remove(passwordRecoveryEmailKey);
+      await prefs.remove(pendingEmailKey);
+      await prefs.remove(pendingEmailPurposeKey);
+      await ref.read(emailOtpFlowProvider.notifier).clear();
+      await _clearSignedOutCache();
+      state = const AsyncData(SessionState());
+    } finally {
+      _signingOut = false;
+    }
+  }
+
+  Future<void> _clearSignedOutCache() async {
     // Never leave the previous account's rows on a shared device.
     try {
       await ref.read(repositoryProvider).clearSessionCache();
     } catch (_) {
       // Best-effort: sign-out must still complete if the cache is locked.
     }
-    state = const AsyncData(SessionState());
   }
 
   Future<void> deleteMyData() async {
@@ -1251,6 +1549,8 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
   Future<void> createSociety({
     required String name,
     required String city,
+    required String region,
+    required String district,
     required String country,
   }) async {
     final actor = state.value?.user;
@@ -1260,9 +1560,16 @@ class SessionNotifier extends AsyncNotifier<SessionState> {
         .createSociety(
           name: name,
           city: city,
+          region: region,
+          district: district,
           country: country,
           actorId: actor.id,
         );
+    try {
+      await ref.read(syncServiceProvider).syncAll();
+    } catch (_) {
+      // Keep the local society queued for the next cloud sync.
+    }
     state = AsyncData(await build());
     ref.read(refreshCounterProvider.notifier).bump();
   }
@@ -1296,9 +1603,23 @@ final myHousesProvider = FutureProvider<List<HouseSummary>>((ref) async {
   final session = await ref.watch(sessionProvider.future);
   if (session.user == null || session.society == null) return [];
   final repo = ref.watch(repositoryProvider);
-  final houses = session.role.canVerifyTrees
+  var houses = session.role.isSocietyStaff
       ? await repo.getHousesInSociety(session.society!.id)
       : await repo.getHousesForUser(session.user!.id, session.society!.id);
+  // Officers verify trees, not houses — rejected/removed/needs-info units
+  // are admin-managed and stay hidden from them. Society admins keep the
+  // full list so they can review and resubmit applications.
+  if (session.role.isOfficer) {
+    houses = houses
+        .where(
+          (h) =>
+              h.verificationStatus !=
+                  HouseVerificationStatus.rejected.dbValue &&
+              h.verificationStatus != HouseVerificationStatus.removed.dbValue &&
+              h.verificationStatus != HouseVerificationStatus.needsInfo.dbValue,
+        )
+        .toList();
+  }
   return Future.wait(houses.map((h) => repo.getHouseSummary(h.id)));
 });
 final houseSummaryProvider = FutureProvider.family<HouseSummary, String>((
@@ -1321,7 +1642,7 @@ final societySummaryProvider = FutureProvider<SocietySummary?>((ref) async {
   if (session.society == null) return null;
   // Society totals are staff-only; residents/commercial users see their own
   // personal carbon summary instead.
-  if (!session.role.canVerifyTrees) return null;
+  if (!session.role.isSocietyStaff) return null;
   return ref.watch(repositoryProvider).getSocietySummary(session.society!.id);
 });
 final societySummaryByIdProvider =
@@ -1368,7 +1689,7 @@ final societyTreesProvider = FutureProvider<List<Tree>>((ref) async {
   if (session.society == null || session.user == null) return [];
   final repo = ref.watch(repositoryProvider);
   final all = await repo.getSocietyTrees(session.society!.id);
-  if (session.role.canVerifyTrees) return all;
+  if (session.role.isSocietyStaff) return all;
   final myHouses = await repo.getHousesForUser(
     session.user!.id,
     session.society!.id,
@@ -1377,8 +1698,10 @@ final societyTreesProvider = FutureProvider<List<Tree>>((ref) async {
   return all
       .where(
         (t) =>
-            t.ownershipType == TreeOwnershipType.publicSociety.dbValue ||
-            (t.houseId != null && myHouseIds.contains(t.houseId)),
+            t.nextDueAt != null &&
+            t.nextDueAt!.toUtc().isAfter(DateTime.now().toUtc()) &&
+            (t.ownershipType == TreeOwnershipType.publicSociety.dbValue ||
+                (t.houseId != null && myHouseIds.contains(t.houseId))),
       )
       .toList();
 });
@@ -1390,11 +1713,31 @@ final treeRequestsProvider = FutureProvider<List<TreeRequest>>((ref) async {
       .watch(repositoryProvider)
       .getTreeRequests(
         societyId: session.society!.id,
-        requestedBy: session.role.isResidentLike
-            ? session.user!.id
-            : null,
+        requestedBy: session.role.isResidentLike ? session.user!.id : null,
       );
 });
+
+final treeRequestsForHouseProvider =
+    FutureProvider.family<List<TreeRequest>, String>((ref, houseId) async {
+      ref.watch(refreshCounterProvider);
+      return ref.watch(repositoryProvider).getTreeRequestsForHouse(houseId);
+    });
+
+final treeReverificationsProvider = FutureProvider<List<TreeReverification>>((
+  ref,
+) async {
+  ref.watch(refreshCounterProvider);
+  final session = await ref.watch(sessionProvider.future);
+  final societyId = session.society?.id;
+  if (societyId == null || session.user == null) return [];
+  return ref.watch(repositoryProvider).getTreeReverifications(societyId);
+});
+
+final treeReverificationsForTreeProvider =
+    FutureProvider.family<List<TreeReverification>, String>((ref, treeId) {
+      ref.watch(refreshCounterProvider);
+      return ref.watch(repositoryProvider).getReverificationsForTree(treeId);
+    });
 final inspectionsProvider = FutureProvider<List<TreeInspection>>((ref) async {
   ref.watch(refreshCounterProvider);
   final session = await ref.watch(sessionProvider.future);
@@ -1444,14 +1787,26 @@ final eligibleAdoptionTreesProvider = FutureProvider<List<Tree>>((ref) async {
 });
 
 /// Adoption requests awaiting staff review.
-final pendingAdoptionsProvider = FutureProvider<List<TreeAdoption>>((ref) async {
+final campaignApprovedCountsProvider = FutureProvider<Map<String, int>>((
+  ref,
+) async {
+  ref.watch(refreshCounterProvider);
+  final session = await ref.watch(sessionProvider.future);
+  if (session.society == null) return const {};
+  return ref
+      .watch(repositoryProvider)
+      .getApprovedAdoptionCounts(session.society!.id);
+});
+
+final pendingAdoptionsProvider = FutureProvider<List<TreeAdoption>>((
+  ref,
+) async {
   ref.watch(refreshCounterProvider);
   final session = await ref.watch(sessionProvider.future);
   if (session.society == null) return [];
-  return ref.watch(repositoryProvider).getAdoptionsForSociety(
-        session.society!.id,
-        statuses: const ['pending'],
-      );
+  return ref
+      .watch(repositoryProvider)
+      .getAdoptionsForSociety(session.society!.id, statuses: const ['pending']);
 });
 
 /// The signed-in member's own adoptions (all statuses).
@@ -1467,17 +1822,16 @@ final careLogsToVerifyProvider = FutureProvider<List<TreeCareLog>>((ref) async {
   ref.watch(refreshCounterProvider);
   final session = await ref.watch(sessionProvider.future);
   if (session.society == null) return [];
-  return ref.watch(repositoryProvider).getCareLogsForSociety(
-        session.society!.id,
-        status: 'logged',
-      );
+  return ref
+      .watch(repositoryProvider)
+      .getCareLogsForSociety(session.society!.id, status: 'logged');
 });
 
 final careLogsForAdoptionProvider =
     FutureProvider.family<List<TreeCareLog>, String>((ref, adoptionId) {
-  ref.watch(refreshCounterProvider);
-  return ref.watch(repositoryProvider).getCareLogsForAdoption(adoptionId);
-});
+      ref.watch(refreshCounterProvider);
+      return ref.watch(repositoryProvider).getCareLogsForAdoption(adoptionId);
+    });
 final emissionsProvider = FutureProvider<List<EmissionRecord>>((ref) async {
   ref.watch(refreshCounterProvider);
   final session = await ref.watch(sessionProvider.future);
@@ -1519,10 +1873,17 @@ final purchasesProvider = FutureProvider<List<Purchase>>((ref) async {
   ref.watch(refreshCounterProvider);
   final session = await ref.watch(sessionProvider.future);
   if (session.user == null) return [];
+  final repo = ref.watch(repositoryProvider);
   if (session.role == UserRole.superAdmin) {
-    return ref.watch(repositoryProvider).getAllPurchases();
+    return repo.getAllPurchases();
   }
-  return ref.watch(repositoryProvider).getPurchasesForBuyer(session.user!.id);
+  if (AuthorizationService.canVerifyBuyerPayment(session.role)) {
+    final societyId = session.society?.id;
+    return societyId == null
+        ? repo.getAllPurchases()
+        : repo.getPurchasesForSociety(societyId);
+  }
+  return repo.getPurchasesForBuyer(session.user!.id);
 });
 final retirementsProvider = FutureProvider<List<CreditRetirement>>((ref) async {
   ref.watch(refreshCounterProvider);
@@ -1553,9 +1914,7 @@ final complaintsProvider = FutureProvider<List<Complaint>>((ref) async {
       .watch(repositoryProvider)
       .getComplaints(
         societyId: session.society!.id,
-        submittedBy: session.role.isResidentLike
-            ? session.user!.id
-            : null,
+        submittedBy: session.role.isResidentLike ? session.user!.id : null,
       );
 });
 final documentsProvider = FutureProvider<List<Document>>((ref) async {
@@ -1597,3 +1956,10 @@ final unsyncedCountProvider = FutureProvider<int>((ref) async {
   ref.watch(refreshCounterProvider);
   return ref.watch(syncServiceProvider).countUnsyncedChanges();
 });
+final maintenanceModeProvider =
+    FutureProvider<({bool enabled, String message})>((ref) async {
+      ref.watch(refreshCounterProvider);
+      return ref
+          .watch(repositoryProvider)
+          .getMaintenanceMode(syncService: ref.watch(syncServiceProvider));
+    });

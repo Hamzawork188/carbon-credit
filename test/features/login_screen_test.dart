@@ -26,19 +26,21 @@ void main() {
     return db;
   }
 
-  testWidgets('LoginScreen starts in Sign In mode without demo or offline options',
-      (WidgetTester tester) async {
-    await pumpApp(tester);
+  testWidgets(
+    'LoginScreen starts in Sign In mode without demo or offline options',
+    (WidgetTester tester) async {
+      await pumpApp(tester);
 
-    expect(
-      find.text('New Resident / Commercial / Buyer? Sign Up'),
-      findsOneWidget,
-    );
-    expect(find.text('Already registered? Sign In'), findsNothing);
-    expect(find.text('Full Name *'), findsNothing);
-    expect(find.text('Offline'), findsNothing);
-    expect(find.textContaining('demo accounts'), findsNothing);
-  });
+      expect(
+        find.text('New Resident / Commercial / Buyer? Sign Up'),
+        findsOneWidget,
+      );
+      expect(find.text('Already registered? Sign In'), findsNothing);
+      expect(find.text('Full Name *'), findsNothing);
+      expect(find.text('Offline'), findsNothing);
+      expect(find.textContaining('demo accounts'), findsNothing);
+    },
+  );
 
   testWidgets('Commercial sign-up asks for business details', (
     WidgetTester tester,
@@ -56,22 +58,79 @@ void main() {
     expect(find.text('Business / Shop Name *'), findsOneWidget);
     expect(find.text('Business Type'), findsOneWidget);
     expect(find.text('Business Address (optional)'), findsOneWidget);
+    expect(find.text('Country *'), findsOneWidget);
+    expect(find.text('Province / Territory *'), findsOneWidget);
+    expect(find.textContaining('District'), findsOneWidget);
+    expect(find.text('City *'), findsOneWidget);
+    expect(find.text('Username *'), findsOneWidget);
+    expect(find.text('Gmail address *'), findsOneWidget);
+    expect(find.text('Use my location to autofill'), findsOneWidget);
   });
 
-  testWidgets('LoginScreen blocks sign-in when Supabase cloud is not configured',
-      (WidgetTester tester) async {
+  testWidgets('City input preserves spaces and Gmail signup is restricted', (
+    WidgetTester tester,
+  ) async {
     await pumpApp(tester);
-
-    final fields = find.byType(TextFormField);
-    await tester.enterText(fields.at(0), 'ali@society.pk');
-    await tester.enterText(fields.at(1), 'Secret@123');
-
-    final continueBtn = find.widgetWithText(ElevatedButton, 'Continue');
-    await tester.ensureVisible(continueBtn);
-    await tester.pumpAndSettle();
-    await tester.tap(continueBtn);
+    await tester.tap(find.text('New Resident / Commercial / Buyer? Sign Up'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Cloud authentication is not configured.'), findsOneWidget);
+    final cityField = find.byKey(const ValueKey('signup-city'));
+    await tester.ensureVisible(cityField);
+    await tester.enterText(cityField, 'New York');
+    await tester.pump();
+    expect(find.text('New York'), findsOneWidget);
+
+    final gmailField = find.byKey(const ValueKey('signup-gmail'));
+    await tester.ensureVisible(gmailField);
+    await tester.enterText(gmailField, 'person@example.com');
+    final form = tester.state<FormState>(find.byType(Form).first);
+    expect(form.validate(), isFalse);
+    await tester.pumpAndSettle();
+    expect(find.text('Enter an address ending in @gmail.com'), findsOneWidget);
   });
+
+  testWidgets('Signup requires usernames longer than five characters', (
+    WidgetTester tester,
+  ) async {
+    await pumpApp(tester);
+    await tester.tap(find.text('New Resident / Commercial / Buyer? Sign Up'));
+    await tester.pumpAndSettle();
+
+    final username = find.byKey(const ValueKey('signup-username'));
+    await tester.ensureVisible(username);
+    await tester.enterText(username, 'abcde');
+    final email = find.byKey(const ValueKey('signup-gmail'));
+    await tester.ensureVisible(email);
+    await tester.enterText(email, 'person@gmail.com');
+    final form = tester.state<FormState>(find.byType(Form).first);
+    expect(form.validate(), isFalse);
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('Use 6–30 letters, numbers, dots or underscores'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets(
+    'LoginScreen blocks sign-in when Supabase cloud is not configured',
+    (WidgetTester tester) async {
+      await pumpApp(tester);
+
+      final fields = find.byType(TextFormField);
+      await tester.enterText(fields.at(0), 'ali@society.pk');
+      await tester.enterText(fields.at(1), 'Secret@123');
+
+      final continueBtn = find.widgetWithText(ElevatedButton, 'Continue');
+      await tester.ensureVisible(continueBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(continueBtn);
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('Cloud authentication is not configured.'),
+        findsOneWidget,
+      );
+    },
+  );
 }

@@ -25,10 +25,17 @@ void main() {
       expect(AuthorizationService.canApproveHouse(UserRole.superAdmin), isTrue);
       expect(AuthorizationService.canApproveHouse(UserRole.environmentalOfficer), isFalse);
       expect(AuthorizationService.canApproveHouse(UserRole.resident), isFalse);
+      expect(AuthorizationService.canDeleteTree(UserRole.environmentalOfficer), isTrue);
+      expect(AuthorizationService.canDeleteTree(UserRole.societyAdmin), isTrue);
+      expect(AuthorizationService.canDeleteTree(UserRole.superAdmin), isTrue);
+      expect(AuthorizationService.canDeleteTree(UserRole.resident), isFalse);
 
       expect(AuthorizationService.canAddInventoryTreeDirectly(UserRole.resident), isFalse);
       expect(AuthorizationService.canAddInventoryTreeDirectly(UserRole.poolAdmin), isFalse);
-      expect(AuthorizationService.canAddInventoryTreeDirectly(UserRole.environmentalOfficer), isTrue);
+      expect(AuthorizationService.canAddInventoryTreeDirectly(UserRole.environmentalOfficer), isFalse);
+      expect(AuthorizationService.canVerifyTrees(UserRole.environmentalOfficer), isTrue);
+      expect(AuthorizationService.canVerifyTrees(UserRole.societyAdmin), isFalse);
+      expect(AuthorizationService.canEditTree(UserRole.environmentalOfficer, isVerified: false), isFalse);
 
       expect(AuthorizationService.canRecordOfficialVerification(UserRole.superAdmin), isTrue);
       expect(AuthorizationService.canRecordOfficialVerification(UserRole.societyAdmin), isFalse);
@@ -36,7 +43,8 @@ void main() {
       expect(AuthorizationService.canAccessRoute(UserRole.poolAdmin, '/pool/p1'), isTrue);
       expect(AuthorizationService.canAccessRoute(UserRole.resident, '/pool/p1'), isFalse);
       expect(AuthorizationService.canAccessRoute(UserRole.carbonCreditBuyer, '/house/h1'), isFalse);
-      expect(AuthorizationService.canAccessRoute(UserRole.resident, '/tree/t1/measure'), isFalse);
+      expect(AuthorizationService.canAccessRoute(UserRole.resident, '/tree/t1/measure'), isTrue);
+      expect(AuthorizationService.canAccessRoute(UserRole.carbonCreditBuyer, '/tree/t1/measure'), isFalse);
     });
   });
 
@@ -162,6 +170,7 @@ void main() {
         label: 'Neem 1',
         estimatedCircumferenceCm: 50,
         estimatedHeightM: 5,
+        photoUrl: 'test/photo.jpg',
       );
 
       // Officer approves once -> creates 1 tree; second approve is idempotent

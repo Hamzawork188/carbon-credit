@@ -38,14 +38,25 @@ class CarbonAggregation {
         HouseVerificationStatus.approved,
     String? rejectionReason,
     bool testingIdentitySkipped = false,
+    String? createdBy,
     required List<TreeSummary> trees,
     CarbonParameters parameters = const CarbonParameters(),
   }) {
-    final aliveTrees =
-        trees.where((t) => t.status == TreeStatus.alive).toList();
+    final houseCounts = verificationStatus == HouseVerificationStatus.approved;
+    final aliveTrees = houseCounts
+        ? trees
+              .where(
+                (t) =>
+                    t.status == TreeStatus.alive &&
+                    t.verificationStatus == TreeVerificationStatus.verified,
+              )
+              .toList()
+        : <TreeSummary>[];
     final stockKg = aliveTrees.fold<double>(0.0, (s, t) => s + t.stockCo2eKg);
-    final fluxKg =
-        aliveTrees.fold<double>(0.0, (s, t) => s + t.annualCaptureKg);
+    final fluxKg = aliveTrees.fold<double>(
+      0.0,
+      (s, t) => s + t.annualCaptureKg,
+    );
     final stockTonnes = stockKg / 1000.0;
     final fluxTonnes = fluxKg / 1000.0;
     final hasModelled = aliveTrees.any((t) => t.annualFlux.isModelled);
@@ -63,6 +74,7 @@ class CarbonAggregation {
       verificationStatus: verificationStatus,
       rejectionReason: rejectionReason,
       testingIdentitySkipped: testingIdentitySkipped,
+      createdBy: createdBy,
       aliveTreeCount: aliveTrees.length,
       totalTreeCount: trees.length,
       stockCo2eKg: stockKg,
@@ -103,19 +115,26 @@ class CarbonAggregation {
     int openComplaintsCount = 0,
     CarbonParameters parameters = const CarbonParameters(),
   }) {
-    final alivePublicTrees =
-        publicTrees.where((t) => t.status == TreeStatus.alive).toList();
+    final alivePublicTrees = publicTrees
+        .where(
+          (t) =>
+              t.status == TreeStatus.alive &&
+              t.verificationStatus == TreeVerificationStatus.verified,
+        )
+        .toList();
 
-    final unitStockKg =
-        units.fold<double>(0.0, (s, u) => s + u.stockCo2eKg);
-    final publicStockKg =
-        alivePublicTrees.fold<double>(0.0, (s, t) => s + t.stockCo2eKg);
+    final unitStockKg = units.fold<double>(0.0, (s, u) => s + u.stockCo2eKg);
+    final publicStockKg = alivePublicTrees.fold<double>(
+      0.0,
+      (s, t) => s + t.stockCo2eKg,
+    );
     final stockKg = unitStockKg + publicStockKg;
 
-    final unitFluxKg =
-        units.fold<double>(0.0, (s, u) => s + u.annualCaptureKg);
-    final publicFluxKg =
-        alivePublicTrees.fold<double>(0.0, (s, t) => s + t.annualCaptureKg);
+    final unitFluxKg = units.fold<double>(0.0, (s, u) => s + u.annualCaptureKg);
+    final publicFluxKg = alivePublicTrees.fold<double>(
+      0.0,
+      (s, t) => s + t.annualCaptureKg,
+    );
     final fluxKg = unitFluxKg + publicFluxKg;
 
     final stockTonnes = stockKg / 1000.0;
@@ -123,7 +142,8 @@ class CarbonAggregation {
     final aliveTrees =
         units.fold<int>(0, (s, u) => s + u.aliveTreeCount) +
         alivePublicTrees.length;
-    final hasModelled = units.any((u) => u.hasModelledFlux) ||
+    final hasModelled =
+        units.any((u) => u.hasModelledFlux) ||
         alivePublicTrees.any((t) => t.annualFlux.isModelled);
 
     final topHouses = [...units]
@@ -140,7 +160,13 @@ class CarbonAggregation {
       inviteCode: inviteCode,
       poolId: poolId,
       status: status,
-      houseCount: units.length,
+      // Pending/rejected units stay visible in topHouses for admins but do
+      // not count toward the society's approved house total.
+      houseCount: units
+          .where(
+            (u) => u.verificationStatus == HouseVerificationStatus.approved,
+          )
+          .length,
       aliveTreeCount: aliveTrees,
       stockCo2eKg: stockKg,
       stockCo2eTonnes: stockTonnes,
@@ -162,9 +188,12 @@ class CarbonAggregation {
       speciesMix: speciesMix,
       treesNeedingRemeasurement: treesNeedingRemeasurement,
       flaggedMeasurementsCount: flaggedMeasurementsCount,
+      units: units,
+      publicTrees: alivePublicTrees,
       publicTreeCount: publicTreeCount ?? alivePublicTrees.length,
       privateTreeCount:
-          privateTreeCount ?? units.fold<int>(0, (s, u) => s + u.aliveTreeCount),
+          privateTreeCount ??
+          units.fold<int>(0, (s, u) => s + u.aliveTreeCount),
       pendingRequestsCount: pendingRequestsCount,
       openComplaintsCount: openComplaintsCount,
     );
@@ -180,8 +209,7 @@ class CarbonAggregation {
     CarbonParameters parameters = const CarbonParameters(),
   }) {
     final unitCount = groups.fold<int>(0, (s, g) => s + g.houseCount);
-    final aliveTreeCount =
-        groups.fold<int>(0, (s, g) => s + g.aliveTreeCount);
+    final aliveTreeCount = groups.fold<int>(0, (s, g) => s + g.aliveTreeCount);
     final stockKg = groups.fold<double>(0.0, (s, g) => s + g.stockCo2eKg);
     final fluxKg = groups.fold<double>(0.0, (s, g) => s + g.annualCaptureKg);
     final stockTonnes = stockKg / 1000.0;

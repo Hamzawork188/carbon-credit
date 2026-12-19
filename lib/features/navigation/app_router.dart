@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../domain/models/domain_enums.dart';
 import '../../domain/services/authorization_service.dart';
 import '../auth/complete_registration_screen.dart';
 import '../auth/email_otp_screen.dart';
@@ -20,14 +21,36 @@ import '../tree/tree_detail_screen.dart';
 import 'main_shell.dart';
 
 final appRouterProvider = Provider<GoRouter>((ref) {
-  final sessionState = ref.watch(sessionProvider);
+  // Only rebuild the router when a redirect-relevant field actually changes.
+  // Watching the whole AsyncValue<SessionState> recreated GoRouter (and reset
+  // the whole navigation stack) on every session emission — the visible
+  // "app refreshes after login" flash.
+  final gate = ref.watch(
+    sessionProvider.select(
+      (async) => (
+        async.isLoading,
+        async.value?.isAuthenticated ?? false,
+        async.value?.needsEmailVerification ?? false,
+        async.value?.passwordRecoveryRequired ?? false,
+        async.value?.needsRegistrationCompletion ?? false,
+        async.value?.role ?? UserRole.resident,
+        async.value?.hasSociety ?? false,
+      ),
+    ),
+  );
+  final isLoading = gate.$1;
+  final isAuthenticated = gate.$2;
+  final needsEmailVerification = gate.$3;
+  final passwordRecoveryRequired = gate.$4;
+  final needsRegistrationCompletion = gate.$5;
+  final role = gate.$6;
+  final hasSociety = gate.$7;
 
   return GoRouter(
     initialLocation: '/',
     redirect: (BuildContext context, GoRouterState state) {
-      if (sessionState.isLoading) return null;
-      final session = sessionState.value ?? const SessionState();
       final loc = state.matchedLocation;
+      if (isLoading) return loc == '/loading' ? null : '/loading';
 
       if (loc == '/landing') {
         return null;
@@ -35,40 +58,47 @@ final appRouterProvider = Provider<GoRouter>((ref) {
 
       // A recovery session is locked on the reset screen until the password
       // is changed; an unverified email is locked on the OTP screen.
-      if (session.passwordRecoveryRequired) {
+      if (passwordRecoveryRequired) {
         return loc == '/forgot-password' ? null : '/forgot-password';
       }
-      if (session.needsEmailVerification) {
+      if (needsEmailVerification) {
         return loc == '/verify-email' ? null : '/verify-email';
       }
 
       // The reset flow starts from the login screen without a session.
       if (loc == '/forgot-password') {
-        return session.isAuthenticated ? '/' : null;
+        return isAuthenticated ? '/' : null;
       }
       if (loc == '/verify-email') {
-        return session.isAuthenticated ? '/' : '/login';
+        return isAuthenticated ? '/' : '/login';
       }
 
-      if (!session.isAuthenticated) {
+      if (!isAuthenticated) {
         return loc == '/login' ? null : '/login';
       }
       // OAuth sign-ups must pick a role before anything else.
-      if (session.needsRegistrationCompletion) {
-        return loc == '/complete-registration' ? null : '/complete-registration';
+      if (needsRegistrationCompletion) {
+        return loc == '/complete-registration'
+            ? null
+            : '/complete-registration';
       }
-      if (session.role.requiresSociety && !session.hasSociety) {
+      if (role.requiresSociety && !hasSociety) {
         return loc == '/society-onboarding' ? null : '/society-onboarding';
       }
       if (loc == '/login' || loc == '/society-onboarding') {
         return '/';
       }
-      if (!AuthorizationService.canAccessRoute(session.role, loc)) {
+      if (!AuthorizationService.canAccessRoute(role, loc)) {
         return '/';
       }
       return null;
     },
     routes: [
+      GoRoute(
+        path: '/loading',
+        builder: (_, _) =>
+            const Scaffold(body: Center(child: CircularProgressIndicator())),
+      ),
       GoRoute(path: '/landing', builder: (_, _) => const LandingScreen()),
       GoRoute(path: '/login', builder: (_, _) => const LoginScreen()),
       GoRoute(
@@ -100,6 +130,13 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         builder: (_, state) => AddEditTreeScreen(
           houseId: state.pathParameters['houseId']!,
           treeId: state.pathParameters['treeId']!,
+        ),
+      ),
+      GoRoute(
+        path: '/house/:houseId/edit-request/:requestId',
+        builder: (_, state) => AddEditTreeScreen(
+          houseId: state.pathParameters['houseId']!,
+          requestId: state.pathParameters['requestId']!,
         ),
       ),
       GoRoute(

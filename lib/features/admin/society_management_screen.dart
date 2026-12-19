@@ -6,6 +6,7 @@ import '../../data/local/app_database.dart';
 import '../../data/repositories/carbon_repository_workflows.dart';
 import '../../domain/models/domain_enums.dart';
 import '../providers/app_providers.dart';
+import '../widgets/tree_measurement_countdown.dart';
 
 class _SocietyStats {
   const _SocietyStats({
@@ -332,9 +333,7 @@ class _SocietyManagementScreenState
         // Houses/trees are pulled per society; make sure this society's data
         // is fresh before opening the detail tabs.
         try {
-          await ref
-              .read(syncServiceProvider)
-              .syncAll(societyId: s.id);
+          await ref.read(syncServiceProvider).syncAll(societyId: s.id);
         } catch (_) {}
         _refresh();
         if (mounted) setState(() => _selected = s);
@@ -384,7 +383,9 @@ class _SocietyListViewState extends ConsumerState<_SocietyListView> {
                       (s) =>
                           query.isEmpty ||
                           s.name.toLowerCase().contains(query) ||
-                          s.city.toLowerCase().contains(query),
+                          s.city.toLowerCase().contains(query) ||
+                          s.district.toLowerCase().contains(query) ||
+                          s.region.toLowerCase().contains(query),
                     )
                     .toList();
                 if (filtered.isEmpty) {
@@ -413,7 +414,11 @@ class _SocietyListViewState extends ConsumerState<_SocietyListView> {
                           style: const TextStyle(fontWeight: FontWeight.w600),
                         ),
                         subtitle: Text(
-                          '${s.city}, ${s.country} • ${s.inviteCode}',
+                          [s.city, s.district, s.region, s.country]
+                                  .where((part) => part.trim().isNotEmpty)
+                                  .toSet()
+                                  .join(', ') +
+                              ' • ${s.inviteCode}',
                         ),
                         trailing: Column(
                           mainAxisAlignment: MainAxisAlignment.center,
@@ -631,10 +636,75 @@ class _HousesTab extends ConsumerWidget {
               subtitle: Text(
                 '${h.ownerName} • ${h.type} • ${HouseVerificationStatus.fromDb(h.verificationStatus).label}',
               ),
-              trailing: IconButton(
-                tooltip: 'Delete house',
-                icon: const Icon(Icons.delete_outline, color: Colors.red),
-                onPressed: () => onDeleteHouse(h),
+              trailing: Wrap(
+                spacing: 2,
+                children: [
+                  IconButton(
+                    tooltip: 'Transfer house to customer email',
+                    icon: const Icon(Icons.swap_horiz),
+                    onPressed: () async {
+                      final email = TextEditingController();
+                      final confirmed = await showDialog<bool>(
+                        context: ctx,
+                        builder: (dialogContext) => AlertDialog(
+                          title: Text('Transfer ${h.houseNo}?'),
+                          content: TextField(
+                            controller: email,
+                            keyboardType: TextInputType.emailAddress,
+                            decoration: const InputDecoration(
+                              labelText: 'New owner Gmail / email',
+                            ),
+                          ),
+                          actions: [
+                            TextButton(
+                              onPressed: () =>
+                                  Navigator.pop(dialogContext, false),
+                              child: const Text('Cancel'),
+                            ),
+                            FilledButton(
+                              onPressed: () =>
+                                  Navigator.pop(dialogContext, true),
+                              child: const Text('Transfer'),
+                            ),
+                          ],
+                        ),
+                      );
+                      if (confirmed == true &&
+                          email.text.trim().contains('@')) {
+                        try {
+                          await ref
+                              .read(syncServiceProvider)
+                              .transferHouseRemote(
+                                houseId: h.id,
+                                targetEmail: email.text,
+                              );
+                          ref.read(refreshCounterProvider.notifier).bump();
+                          if (ctx.mounted) {
+                            ScaffoldMessenger.of(ctx).showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                  'House and its trees transferred.',
+                                ),
+                              ),
+                            );
+                          }
+                        } catch (e) {
+                          if (ctx.mounted) {
+                            ScaffoldMessenger.of(ctx).showSnackBar(
+                              SnackBar(content: Text('Transfer failed: $e')),
+                            );
+                          }
+                        }
+                      }
+                      email.dispose();
+                    },
+                  ),
+                  IconButton(
+                    tooltip: 'Delete house',
+                    icon: const Icon(Icons.delete_outline, color: Colors.red),
+                    onPressed: () => onDeleteHouse(h),
+                  ),
+                ],
               ),
             );
           },
@@ -666,7 +736,15 @@ class _TreesTab extends ConsumerWidget {
             final t = trees[i];
             return ListTile(
               leading: const Icon(Icons.park_outlined),
-              title: Text(t.label),
+              title: Row(
+                children: [
+                  Expanded(child: Text(t.label)),
+                  TreeMeasurementCountdown(
+                    nextDueAt: t.nextDueAt,
+                    compact: true,
+                  ),
+                ],
+              ),
               subtitle: Text(
                 '${t.ownershipType == 'public_society' ? 'Public' : 'Private'} • '
                 '${TreeVerificationStatus.fromDb(t.verificationStatus).label}',

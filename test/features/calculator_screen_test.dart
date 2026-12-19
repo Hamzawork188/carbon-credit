@@ -35,10 +35,10 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.textContaining('353.3 kg'), findsOneWidget);
-    expect(find.textContaining('84.8 kg'), findsOneWidget);
-    expect(find.textContaining('438.1 kg'), findsOneWidget);
-    expect(find.textContaining('205.9 kg'), findsOneWidget);
-    expect(find.textContaining('755.0 kg'), findsOneWidget);
+    expect(find.textContaining('91.9 kg'), findsOneWidget);
+    expect(find.textContaining('445.1 kg'), findsOneWidget);
+    expect(find.textContaining('209.2 kg'), findsOneWidget);
+    expect(find.textContaining('767.1 kg'), findsOneWidget);
 
     await tester.scrollUntilVisible(
       find.byType(TextFormField).first,

@@ -10,6 +10,7 @@ import '../../domain/models/domain_enums.dart';
 import '../../domain/models/tree_summary.dart';
 import '../../domain/services/authorization_service.dart';
 import '../../domain/services/carbon_calculator.dart';
+import '../../domain/services/tree_carbon_rules.dart';
 import '../local/app_database.dart';
 
 class FlaggedMeasurementItem {
@@ -24,6 +25,23 @@ class FlaggedMeasurementItem {
   final Tree tree;
   final House house;
   final String speciesName;
+}
+
+/// Outcome of issuing per-tree credits.
+class TreeCreditIssueResult {
+  const TreeCreditIssueResult({
+    required this.issuedCo2eKg,
+    required this.cumulativeCo2eKg,
+    required this.measurementId,
+    this.ledgerId,
+  });
+
+  final double issuedCo2eKg;
+  final double cumulativeCo2eKg;
+  final String measurementId;
+  final String? ledgerId;
+
+  bool get issued => issuedCo2eKg > 0;
 }
 
 class CarbonRepository {
@@ -225,6 +243,10 @@ class CarbonRepository {
     String? businessType,
     BuyerType? buyerType,
     String? country,
+    String? region,
+    String? district,
+    String? city,
+    String? jurisdictionType,
     String? address,
     String? contactPerson,
     bool? buyerVerified,
@@ -265,6 +287,12 @@ class CarbonRepository {
             .dbValue,
       ),
       country: Value(country ?? existing?.country ?? 'Pakistan'),
+      region: Value(region ?? existing?.region ?? ''),
+      district: Value(district ?? existing?.district ?? ''),
+      city: Value(city ?? existing?.city ?? ''),
+      jurisdictionType: Value(
+        jurisdictionType ?? existing?.jurisdictionType ?? 'society',
+      ),
       address: Value(address ?? existing?.address ?? ''),
       contactPerson: Value(contactPerson ?? existing?.contactPerson ?? ''),
       buyerVerified: Value(buyerVerified ?? existing?.buyerVerified ?? false),
@@ -328,10 +356,11 @@ class CarbonRepository {
   Future<Pool?> getPool(String id) {
     return (db.select(
       db.pools,
-    )..where((t) => t.id.equals(id))).getSingleOrNull();
+    )..where((t) => t.id.equals(id) & t.archivedAt.isNull())).getSingleOrNull();
   }
 
-  Future<List<Pool>> getAllPools() => db.select(db.pools).get();
+  Future<List<Pool>> getAllPools() =>
+      (db.select(db.pools)..where((p) => p.archivedAt.isNull())).get();
 
   Future<List<Society>> getSocietiesInPool(String poolId) {
     return (db.select(db.societies)
@@ -395,6 +424,8 @@ class CarbonRepository {
   Future<Society> createSociety({
     required String name,
     required String city,
+    String region = '',
+    String district = '',
     String country = 'Pakistan',
     String? inviteCode,
     String? poolId,
@@ -416,6 +447,8 @@ class CarbonRepository {
             poolId: Value(poolId),
             name: name.trim(),
             city: city.trim(),
+            region: Value(region.trim()),
+            district: Value(district.trim()),
             country: Value(country.trim()),
             inviteCode: code,
             status: const Value('approved'),
@@ -497,8 +530,11 @@ class CarbonRepository {
         !AuthorizationService.canSubmitHouseApplication(actorRole)) {
       throw StateError('${actorRole.label} cannot submit house applications.');
     }
+    // Residents/commercial users always submit pending applications. Staff
+    // who can approve houses may create an already-approved unit directly
+    // (linkCreator only controls resident membership linking).
     final effectiveVerification =
-        (actorRole != null && !AuthorizationService.canApproveHouse(actorRole))
+        (actorRole == null || !AuthorizationService.canApproveHouse(actorRole))
         ? HouseVerificationStatus.pending
         : verificationStatus;
 
@@ -623,6 +659,15 @@ class CarbonRepository {
         );
   }
 
+  /// Lightweight, non-throwing house lookup. Returns null when the row is
+  /// missing locally (e.g. a cloud-synced request references a house this
+  /// device has not pulled yet) instead of throwing like [getHouseSummary].
+  Future<House?> getHouseById(String houseId) {
+    return (db.select(
+      db.houses,
+    )..where((t) => t.id.equals(houseId))).getSingleOrNull();
+  }
+
   Future<List<House>> getHousesInSociety(String societyId) {
     return (db.select(db.houses)
           ..where((t) => t.societyId.equals(societyId) & t.deletedAt.isNull())
@@ -676,14 +721,16 @@ class CarbonRepository {
     String? verifiedBy,
     bool isUnsupportedForm = false,
     bool isDemoData = false,
+    bool fromApprovedRequest = false,
     required String createdBy,
   }) async {
     final actor = await getUserById(createdBy);
     final actorRole = actor != null ? UserRole.fromDb(actor.role) : null;
-    if (actorRole != null &&
+    if (!fromApprovedRequest &&
+        actorRole != null &&
         !AuthorizationService.canAddInventoryTreeDirectly(actorRole)) {
       throw StateError(
-        'Residents must submit a tree request for officer verification.',
+        'Trees must be submitted as requests for officer verification.',
       );
     }
     final effectiveVerification = verificationStatus;
@@ -768,6 +815,12 @@ class CarbonRepository {
   }) async {
     final existing = await getTree(treeId);
     if (existing == null) return;
+    if (existing.nextDueAt == null ||
+        !existing.nextDueAt!.toUtc().isAfter(DateTime.now().toUtc())) {
+      throw StateError(
+        'This tree is locked until a new measurement is approved.',
+      );
+    }
 
     // Protect verified trees from direct resident edits to core verified metadata.
     final actor = await getUserById(actorId);
@@ -823,7 +876,25 @@ class CarbonRepository {
   Future<void> softDeleteTree({
     required String treeId,
     required String actorId,
+    String reason = '',
   }) async {
+    final tree = await getTree(treeId);
+    if (tree == null) throw StateError('Tree not found.');
+    final trimmed = reason.trim();
+    if (trimmed.isNotEmpty == false && reason.isNotEmpty) {
+      throw StateError('A reason is required.');
+    }
+    final actor = await getUserById(actorId);
+    final actorRole = UserRole.fromDb(actor?.role ?? UserRole.resident.dbValue);
+    if (!AuthorizationService.canApproveHouse(actorRole)) {
+      throw StateError('Only society admins can remove trees.');
+    }
+    if (actor?.societyId != null && actor!.societyId != tree.societyId) {
+      throw StateError('You can only manage trees in your society.');
+    }
+    if (trimmed.isEmpty && actorRole == UserRole.societyAdmin) {
+      throw StateError('A reason is required.');
+    }
     final now = DateTime.now().toUtc();
     await (db.update(db.trees)..where((t) => t.id.equals(treeId))).write(
       TreesCompanion(
@@ -832,11 +903,45 @@ class CarbonRepository {
         synced: const Value(false),
       ),
     );
+    // Pending listings sourced from this society are frozen; sold credits are
+    // never reversed.
+    await (db.update(db.marketplaceListings)..where(
+          (l) =>
+              l.societyId.equals(tree.societyId ?? '') &
+              l.status.equals('active'),
+        ))
+        .write(
+          MarketplaceListingsCompanion(
+            status: const Value('frozen'),
+            updatedAt: Value(now),
+            synced: const Value(false),
+          ),
+        );
+    if (tree.createdBy != actorId) {
+      await db
+          .into(db.notifications)
+          .insert(
+            NotificationsCompanion.insert(
+              id: _uuid.v4(),
+              userId: Value(tree.createdBy),
+              societyId: Value(tree.societyId),
+              title: 'Tree Removed',
+              body:
+                  'Tree "${tree.label}" was removed. '
+                  '${trimmed.isNotEmpty ? 'Reason: $trimmed' : ''}',
+              category: const Value('tree_admin_action'),
+              entityId: Value(treeId),
+              createdAt: now,
+              synced: const Value(false),
+            ),
+          );
+    }
     await _logAudit(
       userId: actorId,
       action: 'soft_delete_tree',
       entity: 'tree',
       entityId: treeId,
+      details: {'reason': trimmed},
     );
   }
 
@@ -862,6 +967,14 @@ class CarbonRepository {
   // MEASUREMENT CRUD (APPEND-ONLY)
   // ===========================================================================
 
+  /// Appends a field measurement. Old rows are never overwritten.
+  ///
+  /// * Residents/commercial members submit `pending` rows that do not count
+  ///   until an officer approves them.
+  /// * Officers/admins record self-verified `approved` rows.
+  /// * A decrease versus the last approved reading forces `pending` so the
+  ///   officer can review the drop.
+  /// * [photoUrl] is mandatory for manual submissions.
   Future<Measurement> addMeasurement({
     required String treeId,
     required DateTime measuredAt,
@@ -873,24 +986,47 @@ class CarbonRepository {
     double? lng,
     String? verifiedBy,
     required String createdBy,
+    bool requirePhoto = true,
   }) async {
     final actor = await getUserById(createdBy);
-    if (actor != null &&
-        !AuthorizationService.canRecordOfficialMeasurement(
-          UserRole.fromDb(actor.role),
-        )) {
-      throw StateError(
-        'Only Environmental Officers or Admins can record official measurements.',
-      );
+    final actorRole = UserRole.fromDb(actor?.role ?? UserRole.resident.dbValue);
+    final isStaff = AuthorizationService.canRecordOfficialMeasurement(
+      actorRole,
+    );
+    if (!isStaff && !actorRole.isResidentLike) {
+      throw StateError('This role cannot submit tree measurements.');
     }
+    if (!isStaff && verifiedBy != null) {
+      throw StateError('Residents cannot mark measurements as verified.');
+    }
+
     final tree = await getTree(treeId);
     if (tree == null) {
       throw StateError('Tree $treeId not found');
     }
 
-    final actorRole = UserRole.fromDb(actor?.role ?? UserRole.resident.dbValue);
-    if (verifiedBy != null && actorRole == UserRole.resident) {
-      throw StateError('Residents cannot mark measurements as verified.');
+    // Residents may only measure trees attached to their own unit.
+    if (!isStaff) {
+      final houseId = tree.houseId;
+      if (houseId == null) {
+        throw StateError(
+          'Public society trees can only be measured by an officer.',
+        );
+      }
+      final membership =
+          await (db.select(db.houseMembers)..where(
+                (h) => h.userId.equals(createdBy) & h.houseId.equals(houseId),
+              ))
+              .getSingleOrNull();
+      if (membership == null) {
+        throw StateError('You can only measure trees in your own unit.');
+      }
+    }
+
+    if (requirePhoto && (photoUrl == null || photoUrl.trim().isEmpty)) {
+      throw StateError(
+        'A photo of the tree is required for every measurement.',
+      );
     }
 
     final species = await (db.select(
@@ -903,6 +1039,55 @@ class CarbonRepository {
       heightM: heightM,
       woodDensityGPerCm3: species?.woodDensity,
     );
+
+    final history =
+        await (db.select(db.measurements)
+              ..where((m) => m.treeId.equals(treeId))
+              ..orderBy([(m) => OrderingTerm.desc(m.measuredAt)]))
+            .get();
+    Measurement? previous;
+    for (final row in history) {
+      if (_measurementStatus(row).isApproved) {
+        previous = row;
+        break;
+      }
+    }
+
+    final hasDrop =
+        previous != null &&
+        TreeCarbonRules.isValueDrop(
+          currentDbhCm: calc.dbhCm,
+          currentHeightM: heightM,
+          currentCo2eKg: calc.co2eKg,
+          previousDbhCm: previous.dbhCm,
+          previousHeightM: previous.heightM,
+          previousCo2eKg: previous.co2eKg,
+        );
+    final hasPriorVerifiedMeasurement =
+        previous != null || tree.lastMeasuredAt != null;
+    final expiredForMeasurement =
+        hasPriorVerifiedMeasurement &&
+        (tree.nextDueAt == null ||
+            !tree.nextDueAt!.toUtc().isAfter(DateTime.now().toUtc()));
+    final status = expiredForMeasurement
+        ? MeasurementStatus.pending
+        : TreeCarbonRules.statusForNewMeasurement(
+            submittedByStaff: isStaff,
+            hasValueDrop: hasDrop,
+          );
+    final reason = hasDrop
+        ? TreeCarbonRules.dropReason(
+            currentDbhCm: calc.dbhCm,
+            currentHeightM: heightM,
+            currentCo2eKg: calc.co2eKg,
+            previousDbhCm: previous.dbhCm,
+            previousHeightM: previous.heightM,
+            previousCo2eKg: previous.co2eKg,
+          )
+        : null;
+    final effectiveVerifiedBy = status.isApproved
+        ? (verifiedBy ?? createdBy)
+        : null;
 
     final now = DateTime.now().toUtc();
     final id = _uuid.v4();
@@ -917,7 +1102,7 @@ class CarbonRepository {
             dbhCm: calc.dbhCm,
             heightM: heightM,
             method: Value(method.dbValue),
-            photoUrl: Value(photoUrl),
+            photoUrl: Value(photoUrl?.trim()),
             lat: Value(lat),
             lng: Value(lng),
             agbKg: calc.agbKg,
@@ -927,14 +1112,28 @@ class CarbonRepository {
             co2eKg: calc.co2eKg,
             formulaVersion: calc.formulaVersion,
             paramsJson: Value(jsonEncode(params.toJson())),
-            flag: Value(MeasurementFlag.none.dbValue),
-            verifiedBy: Value(verifiedBy),
+            flag: Value(status.flag.dbValue),
+            flagReason: Value(reason),
+            status: Value(status.dbValue),
+            submittedBy: Value(createdBy),
+            verifiedBy: Value(effectiveVerifiedBy),
             createdBy: createdBy,
             createdAt: now,
             updatedAt: now,
             synced: const Value(false),
           ),
         );
+
+    if (status == MeasurementStatus.approved) {
+      await (db.update(db.trees)..where((t) => t.id.equals(treeId))).write(
+        TreesCompanion(
+          lastMeasuredAt: Value(now),
+          nextDueAt: Value(now.add(const Duration(days: 90))),
+          updatedAt: Value(now),
+          synced: const Value(false),
+        ),
+      );
+    }
 
     await _logAudit(
       userId: createdBy,
@@ -946,13 +1145,25 @@ class CarbonRepository {
         'circumferenceCm': circumferenceCm,
         'heightM': heightM,
         'co2eKg': calc.co2eKg,
-        'verified': verifiedBy != null,
+        'status': status.dbValue,
+        'valueDrop': hasDrop,
+        'verified': effectiveVerifiedBy != null,
       },
     );
 
     return (await (db.select(
       db.measurements,
     )..where((t) => t.id.equals(id))).getSingle());
+  }
+
+  MeasurementStatus _measurementStatus(Measurement row) {
+    final stored = MeasurementStatus.fromDb(row.status);
+    // Defensive: legacy rows created before the status column may still carry
+    // an exclusion flag while the column default says "approved".
+    if (stored.isApproved && row.flag != MeasurementFlag.none.dbValue) {
+      return MeasurementStatus.fromFlagDb(row.flag);
+    }
+    return stored;
   }
 
   Future<List<Measurement>> getMeasurementsForTree(String treeId) {
@@ -962,29 +1173,255 @@ class CarbonRepository {
         .get();
   }
 
+  /// Officer/admin approval, rejection or re-opening of a measurement.
+  Future<Measurement> reviewMeasurement({
+    required String measurementId,
+    required MeasurementStatus status,
+    required String actorId,
+    String? reason,
+  }) async {
+    final actor = await getUserById(actorId);
+    if (actor == null ||
+        !AuthorizationService.canVerifyTrees(UserRole.fromDb(actor.role))) {
+      throw StateError('Only Environmental Officers can review measurements.');
+    }
+    final row = await (db.select(
+      db.measurements,
+    )..where((t) => t.id.equals(measurementId))).getSingleOrNull();
+    if (row == null) throw StateError('Measurement not found.');
+    if (row.createdBy == actorId) {
+      throw StateError('You cannot approve or reject your own measurement.');
+    }
+    final measuredTree = await getTree(row.treeId);
+    if (measuredTree != null &&
+        (measuredTree.nextDueAt == null ||
+            !measuredTree.nextDueAt!.toUtc().isAfter(DateTime.now().toUtc())) &&
+        UserRole.fromDb(actor.role) != UserRole.environmentalOfficer) {
+      throw StateError(
+        'An Environmental Officer must approve a re-measurement.',
+      );
+    }
+
+    final trimmed = reason?.trim();
+    if (status == MeasurementStatus.rejected &&
+        (trimmed == null || trimmed.isEmpty)) {
+      throw StateError('A rejection reason is required.');
+    }
+
+    await (db.update(
+      db.measurements,
+    )..where((t) => t.id.equals(measurementId))).write(
+      MeasurementsCompanion(
+        status: Value(status.dbValue),
+        flag: Value(status.flag.dbValue),
+        flagReason: Value(
+          status == MeasurementStatus.approved ? null : trimmed,
+        ),
+        verifiedBy: Value(
+          status == MeasurementStatus.approved ? actorId : null,
+        ),
+        updatedAt: Value(DateTime.now().toUtc()),
+        synced: const Value(false),
+      ),
+    );
+    if (status == MeasurementStatus.approved) {
+      final approvedAt = DateTime.now().toUtc();
+      await (db.update(db.trees)..where((t) => t.id.equals(row.treeId))).write(
+        TreesCompanion(
+          lastMeasuredAt: Value(approvedAt),
+          nextDueAt: Value(approvedAt.add(const Duration(days: 90))),
+          updatedAt: Value(approvedAt),
+          // The approval RPC owns the authoritative server timestamp and
+          // updates these columns in the same transaction. Do not upsert the
+          // locally guessed dates as a separate tree edit.
+          synced: const Value(true),
+        ),
+      );
+    }
+    await _logAudit(
+      userId: actorId,
+      action: 'review_measurement',
+      entity: 'measurement',
+      entityId: measurementId,
+      details: {'status': status.dbValue, 'reason': trimmed},
+    );
+    return (await (db.select(
+      db.measurements,
+    )..where((t) => t.id.equals(measurementId))).getSingle());
+  }
+
   Future<void> updateMeasurementFlag({
     required String measurementId,
     required MeasurementFlag flag,
     String? reason,
     required String actorId,
   }) async {
-    await (db.update(
-      db.measurements,
-    )..where((t) => t.id.equals(measurementId))).write(
-      MeasurementsCompanion(
-        flag: Value(flag.dbValue),
-        flagReason: Value(reason?.trim()),
-        updatedAt: Value(DateTime.now().toUtc()),
-        synced: const Value(false),
-      ),
+    await reviewMeasurement(
+      measurementId: measurementId,
+      status: flag.status,
+      actorId: actorId,
+      reason: reason ?? (flag == MeasurementFlag.none ? null : 'Admin review'),
     );
+  }
+
+  // ===========================================================================
+  // PER-TREE CREDIT LEDGER (NO DOUBLE COUNTING)
+  // ===========================================================================
+
+  Future<List<TreeCreditLedgerData>> getTreeCreditLedger(String treeId) {
+    return (db.select(db.treeCreditLedger)
+          ..where((l) => l.treeId.equals(treeId))
+          ..orderBy([(l) => OrderingTerm.desc(l.issuedAt)]))
+        .get();
+  }
+
+  Future<double> getHighestCreditedCo2eKg(String treeId) async {
+    final rows =
+        await (db.select(db.treeCreditLedger)
+              ..where((l) => l.treeId.equals(treeId))
+              ..orderBy([(l) => OrderingTerm.desc(l.cumulativeCo2eKg)])
+              ..limit(1))
+            .get();
+    return rows.isEmpty ? 0.0 : rows.first.cumulativeCo2eKg;
+  }
+
+  Future<Map<String, double>> _highestCreditedByTree(
+    List<String> treeIds,
+  ) async {
+    if (treeIds.isEmpty) return const {};
+    final rows = await (db.select(
+      db.treeCreditLedger,
+    )..where((l) => l.treeId.isIn(treeIds))).get();
+    final highest = <String, double>{};
+    for (final row in rows) {
+      final current = highest[row.treeId] ?? 0.0;
+      if (row.cumulativeCo2eKg > current) {
+        highest[row.treeId] = row.cumulativeCo2eKg;
+      }
+    }
+    return highest;
+  }
+
+  /// Issues credits for the growth above the highest CO2e already credited.
+  ///
+  /// Returns an issuance with zero credits when there is no new growth, which
+  /// makes repeated calls idempotent and prevents double counting.
+  Future<TreeCreditIssueResult> issueTreeCredits({
+    required String treeId,
+    required String actorId,
+    String? notes,
+  }) async {
+    final actor = await getUserById(actorId);
+    if (actor == null ||
+        !AuthorizationService.canVerifyTrees(UserRole.fromDb(actor.role))) {
+      throw StateError('Only Environmental Officers can issue tree credits.');
+    }
+    final tree = await getTree(treeId);
+    if (tree == null) throw StateError('Tree $treeId not found');
+
+    final summary = await getTreeSummary(treeId);
+    if (summary.needsRemeasurement) {
+      throw StateError(
+        'This tree is locked until a new measurement is approved.',
+      );
+    }
+    final latest = summary.latestValidMeasurement;
+    if (latest == null) {
+      throw StateError('Approve a measurement before issuing credits.');
+    }
+    final highest = await getHighestCreditedCo2eKg(treeId);
+    final issue = TreeCarbonRules.creditableIncrease(
+      currentApprovedCo2eKg: latest.co2eKg,
+      highestCreditedCo2eKg: highest,
+    );
+    if (issue <= 0) {
+      return TreeCreditIssueResult(
+        issuedCo2eKg: 0,
+        cumulativeCo2eKg: highest,
+        measurementId: latest.id,
+      );
+    }
+
+    final now = DateTime.now().toUtc();
+    final id = _uuid.v4();
+    await db
+        .into(db.treeCreditLedger)
+        .insert(
+          TreeCreditLedgerCompanion.insert(
+            id: id,
+            treeId: treeId,
+            societyId: Value(tree.societyId),
+            measurementId: Value(latest.id),
+            creditedCo2eKg: issue,
+            cumulativeCo2eKg: latest.co2eKg,
+            issuedBy: actorId,
+            notes: Value(notes?.trim() ?? ''),
+            issuedAt: now,
+            createdAt: now,
+            synced: const Value(false),
+          ),
+        );
     await _logAudit(
       userId: actorId,
-      action: 'flag_measurement',
-      entity: 'measurement',
-      entityId: measurementId,
-      details: {'flag': flag.dbValue, 'reason': reason},
+      action: 'issue_tree_credits',
+      entity: 'tree',
+      entityId: treeId,
+      details: {
+        'measurementId': latest.id,
+        'creditedCo2eKg': issue,
+        'cumulativeCo2eKg': latest.co2eKg,
+      },
     );
+    return TreeCreditIssueResult(
+      issuedCo2eKg: issue,
+      cumulativeCo2eKg: latest.co2eKg,
+      measurementId: latest.id,
+      ledgerId: id,
+    );
+  }
+
+  /// Mirrors a ledger row already written by the server-side
+  /// `issue_tree_credits` RPC into the local cache. The row is marked synced so
+  /// it is not pushed twice.
+  Future<void> recordServerIssuedTreeCredit({
+    String? id,
+    required String treeId,
+    required String? societyId,
+    required String? measurementId,
+    required double creditedCo2eKg,
+    required double cumulativeCo2eKg,
+    required String issuedBy,
+    String notes = '',
+    DateTime? issuedAt,
+  }) async {
+    final now = issuedAt?.toUtc() ?? DateTime.now().toUtc();
+    await db
+        .into(db.treeCreditLedger)
+        .insert(
+          TreeCreditLedgerCompanion.insert(
+            id: id ?? _uuid.v4(),
+            treeId: treeId,
+            societyId: Value(societyId),
+            measurementId: Value(measurementId),
+            creditedCo2eKg: creditedCo2eKg,
+            cumulativeCo2eKg: cumulativeCo2eKg,
+            issuedBy: issuedBy,
+            notes: Value(notes),
+            issuedAt: now,
+            createdAt: now,
+            synced: const Value(true),
+          ),
+          mode: InsertMode.insertOrReplace,
+        );
+  }
+
+  /// Drops local ledger rows that were created offline but never reached the
+  /// cloud. Call after a successful server-side issuance, because the server
+  /// RPC has already credited the authoritative amount for this tree.
+  Future<void> discardUnsyncedTreeCredits(String treeId) async {
+    await (db.delete(
+      db.treeCreditLedger,
+    )..where((l) => l.treeId.equals(treeId) & l.synced.equals(false))).go();
   }
 
   // ===========================================================================
@@ -999,12 +1436,14 @@ class CarbonRepository {
     final speciesMap = {for (final s in speciesList) s.id: s};
     final growthMap = await getGrowthRateMap();
     final measurements = await getMeasurementsForTree(treeId);
+    final highestCredited = await getHighestCreditedCo2eKg(treeId);
     return _buildTreeSummary(
       tree: tree,
       measurements: measurements,
       params: params,
       speciesMap: speciesMap,
       growthMap: growthMap,
+      highestCreditedCo2eKg: highestCredited,
     );
   }
 
@@ -1014,6 +1453,7 @@ class CarbonRepository {
     required CarbonParameters params,
     required Map<String, SpeciesRecord> speciesMap,
     required Map<String, double> growthMap,
+    double highestCreditedCo2eKg = 0.0,
   }) {
     final sortedDesc = [...measurements]
       ..sort((a, b) => b.measuredAt.compareTo(a.measuredAt));
@@ -1035,6 +1475,9 @@ class CarbonRepository {
             co2eKg: m.co2eKg,
             formulaVersion: m.formulaVersion,
             flag: MeasurementFlag.fromDb(m.flag),
+            status: _measurementStatus(m),
+            submittedBy: m.submittedBy.isEmpty ? m.createdBy : m.submittedBy,
+            verifiedBy: m.verifiedBy,
             flagReason: m.flagReason,
             photoUrl: m.photoUrl,
             lat: m.lat,
@@ -1043,12 +1486,14 @@ class CarbonRepository {
         )
         .toList();
 
-    final validMeasurements = summaryItems
-        .where((m) => !m.flag.isExcludedFromTotals)
-        .toList();
-    final latestValid = validMeasurements.isEmpty
+    final approvedItems = TreeCarbonRules.approvedOldestFirst(summaryItems);
+    final latestValid = approvedItems.isEmpty ? null : approvedItems.last;
+    final previousApproved = approvedItems.length < 2
         ? null
-        : validMeasurements.first;
+        : approvedItems[approvedItems.length - 2];
+    final pendingCount = summaryItems
+        .where((m) => m.status == MeasurementStatus.pending)
+        .length;
 
     final species = speciesMap[tree.speciesId];
     final calculator = CarbonCalculator(parameters: params);
@@ -1060,7 +1505,7 @@ class CarbonRepository {
               dbhCm: m.dbhCm,
               heightM: m.heightM,
               co2eKg: m.co2eKg,
-              isRejectedOrFlagged: m.flag.isExcludedFromTotals,
+              isRejectedOrFlagged: !m.status.isApproved,
             ),
           )
           .toList(),
@@ -1070,10 +1515,22 @@ class CarbonRepository {
 
     final status = TreeStatus.fromDb(tree.status);
     final now = DateTime.now().toUtc();
+    // Quarterly re-measurement cadence (90 days).
+    final lastMeasuredAt = tree.lastMeasuredAt ?? latestValid?.measuredAt;
+    final nextDueAt =
+        tree.nextDueAt ??
+        (lastMeasuredAt == null
+            ? null
+            : lastMeasuredAt.add(const Duration(days: 90)));
     final needsRemeasurement =
         status == TreeStatus.alive &&
-        (latestValid == null ||
-            now.difference(latestValid.measuredAt).inDays >= 330);
+        latestValid != null &&
+        nextDueAt != null &&
+        !nextDueAt.toUtc().isAfter(now);
+    final rejection = summaryItems.cast<MeasurementSummaryItem?>().firstWhere(
+      (m) => m!.status == MeasurementStatus.rejected,
+      orElse: () => null,
+    );
 
     return TreeSummary(
       treeId: tree.id,
@@ -1094,17 +1551,21 @@ class CarbonRepository {
       estimatedAgeYears: tree.estimatedAgeYears,
       isUnsupportedForm: tree.isUnsupportedForm,
       latestValidMeasurement: latestValid,
+      previousApprovedMeasurement: previousApproved,
+      highestCreditedCo2eKg: highestCreditedCo2eKg,
+      pendingMeasurementsCount: pendingCount,
       allMeasurements: summaryItems,
       annualFlux: flux,
       needsRemeasurement: needsRemeasurement,
-      hasFlaggedMeasurements: summaryItems.any(
-        (m) => m.flag != MeasurementFlag.none,
-      ),
+      hasFlaggedMeasurements: summaryItems.any((m) => !m.status.isApproved),
       plantedYear: tree.plantedYear,
       lat: tree.lat,
       lng: tree.lng,
       photoUrl: tree.photoUrl,
       notes: tree.notes,
+      lastMeasuredAt: lastMeasuredAt,
+      nextDueAt: nextDueAt,
+      remeasurementRejectionReason: rejection?.flagReason,
     );
   }
 
@@ -1119,6 +1580,7 @@ class CarbonRepository {
 
     final trees = await getTreesForHouse(houseId);
     final treeIds = trees.map((t) => t.id).toList();
+    final creditedByTree = await _highestCreditedByTree(treeIds);
     final allMeasurements = treeIds.isEmpty
         ? <Measurement>[]
         : await (db.select(
@@ -1138,6 +1600,7 @@ class CarbonRepository {
             params: params,
             speciesMap: speciesMap,
             growthMap: growthMap,
+            highestCreditedCo2eKg: creditedByTree[t.id] ?? 0.0,
           ),
         )
         .toList();
@@ -1165,6 +1628,7 @@ class CarbonRepository {
       ),
       rejectionReason: house.rejectionReason,
       testingIdentitySkipped: house.testingIdentitySkipped,
+      createdBy: house.createdBy,
       trees: treeSummaries,
       parameters: params,
     );
@@ -1180,8 +1644,10 @@ class CarbonRepository {
     final speciesMap = {for (final s in speciesList) s.id: s};
     final growthMap = await getGrowthRateMap();
 
-    final allHouses = await getHousesInSociety(societyId);
-    final houses = allHouses
+    // Only approved houses feed group totals — pending/rejected units stay
+    // out of aggregates (society management uses getHousesInSociety directly
+    // for the full list).
+    final houses = (await getHousesInSociety(societyId))
         .where(
           (h) =>
               h.verificationStatus == HouseVerificationStatus.approved.dbValue,
@@ -1197,6 +1663,7 @@ class CarbonRepository {
             ))
             .get();
     final treeIds = trees.map((t) => t.id).toList();
+    final creditedByTree = await _highestCreditedByTree(treeIds);
 
     final allMeasurements = treeIds.isEmpty
         ? <Measurement>[]
@@ -1222,6 +1689,7 @@ class CarbonRepository {
         params: params,
         speciesMap: speciesMap,
         growthMap: growthMap,
+        highestCreditedCo2eKg: creditedByTree[tree.id] ?? 0.0,
       );
       final treeHouseId = tree.houseId;
       if (treeHouseId != null && houses.any((h) => h.id == treeHouseId)) {
@@ -1237,7 +1705,7 @@ class CarbonRepository {
         remeasure.add(summary);
       }
       flaggedCount += summary.allMeasurements
-          .where((m) => m.flag != MeasurementFlag.none)
+          .where((m) => !m.status.isApproved)
           .length;
     }
 
@@ -1446,6 +1914,7 @@ class CarbonRepository {
       await db.delete(db.treeCareLogs).go();
       await db.delete(db.treeAdoptions).go();
       await db.delete(db.houseMembers).go();
+      await db.delete(db.treeCreditLedger).go();
       await db.delete(db.measurements).go();
       await db.delete(db.treeInspections).go();
       await db.delete(db.carbonCalculations).go();
@@ -1480,6 +1949,9 @@ class CarbonRepository {
       )..where((t) => t.createdBy.equals(userId))).get();
       final treeIds = userTrees.map((t) => t.id).toList();
       if (treeIds.isNotEmpty) {
+        await (db.delete(
+          db.treeCreditLedger,
+        )..where((l) => l.treeId.isIn(treeIds))).go();
         await (db.delete(
           db.measurements,
         )..where((m) => m.treeId.isIn(treeIds))).go();

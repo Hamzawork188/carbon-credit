@@ -34,15 +34,16 @@ enum UserRole {
   /// Whether the user is scoped to a Pool.
   bool get requiresPool => this == poolAdmin;
 
-  bool get canVerifyTrees =>
+  bool get isSocietyStaff =>
       this == environmentalOfficer ||
       this == societyAdmin ||
       this == superAdmin;
 
-  bool get canManageVerifiedMeasurements =>
-      this == environmentalOfficer ||
-      this == societyAdmin ||
-      this == superAdmin;
+  /// Only Environmental Officers verify trees and tree measurements.
+  bool get canVerifyTrees => this == environmentalOfficer;
+
+  /// Only Environmental Officers record/verify official measurements.
+  bool get canManageVerifiedMeasurements => this == environmentalOfficer;
 
   bool get canManageSociety =>
       this == societyAdmin || this == superAdmin;
@@ -53,6 +54,9 @@ enum UserRole {
       this == superAdmin;
 
   bool get canManageProjects =>
+      this == societyAdmin || this == superAdmin;
+
+  bool get canVerifyBuyerPayments =>
       this == societyAdmin || this == superAdmin;
 
   bool get canBrowseMarketplace => true;
@@ -251,8 +255,59 @@ enum MeasurementMethod {
   }
 }
 
+/// Lifecycle of a tree measurement.
+///
+/// Only [approved] measurements feed carbon stock, growth, house totals and
+/// society totals. [pending] submissions wait for an officer review, and
+/// [rejected] rows are kept permanently for audit (measurements are append-only).
+enum MeasurementStatus {
+  pending('pending', 'Pending review'),
+  approved('approved', 'Approved'),
+  rejected('rejected', 'Rejected');
+
+  const MeasurementStatus(this.dbValue, this.label);
+  final String dbValue;
+  final String label;
+
+  bool get isApproved => this == MeasurementStatus.approved;
+
+  /// Maps the legacy [MeasurementFlag] storage to the new lifecycle.
+  static MeasurementStatus fromFlagDb(String value) {
+    switch (value) {
+      case 'none':
+      case 'approved':
+        return MeasurementStatus.approved;
+      case 'rejected':
+        return MeasurementStatus.rejected;
+      case 'flagged':
+      case 'pending':
+      default:
+        return MeasurementStatus.pending;
+    }
+  }
+
+  MeasurementFlag get flag {
+    switch (this) {
+      case MeasurementStatus.approved:
+        return MeasurementFlag.none;
+      case MeasurementStatus.pending:
+        return MeasurementFlag.pending;
+      case MeasurementStatus.rejected:
+        return MeasurementFlag.rejected;
+    }
+  }
+
+  static MeasurementStatus fromDb(String value) {
+    return MeasurementStatus.values.firstWhere(
+      (e) => e.dbValue == value,
+      orElse: () => MeasurementStatus.pending,
+    );
+  }
+}
+
 enum MeasurementFlag {
   none('none', 'Approved'),
+  pending('pending', 'Pending review'),
   flagged('flagged', 'Flagged'),
   rejected('rejected', 'Rejected');
 
@@ -260,12 +315,27 @@ enum MeasurementFlag {
   final String dbValue;
   final String label;
 
+  /// Pending, flagged and rejected rows never contribute to carbon totals.
   bool get isExcludedFromTotals => this != none;
+
+  bool get isApproved => this == none;
+
+  MeasurementStatus get status {
+    switch (this) {
+      case MeasurementFlag.none:
+        return MeasurementStatus.approved;
+      case MeasurementFlag.pending:
+      case MeasurementFlag.flagged:
+        return MeasurementStatus.pending;
+      case MeasurementFlag.rejected:
+        return MeasurementStatus.rejected;
+    }
+  }
 
   static MeasurementFlag fromDb(String value) {
     return MeasurementFlag.values.firstWhere(
       (e) => e.dbValue == value,
-      orElse: () => MeasurementFlag.none,
+      orElse: () => MeasurementFlag.pending,
     );
   }
 }
@@ -273,7 +343,8 @@ enum MeasurementFlag {
 enum CampaignStatus {
   upcoming('upcoming', 'Upcoming'),
   active('active', 'Active'),
-  completed('completed', 'Completed');
+  completed('completed', 'Completed'),
+  cancelled('cancelled', 'Cancelled / Removed');
 
   const CampaignStatus(this.dbValue, this.label);
   final String dbValue;
@@ -318,7 +389,9 @@ enum HouseVerificationStatus {
   pending('pending_verification', 'Pending Society Verification'),
   needsInfo('needs_info', 'Additional Info Required'),
   approved('approved', 'Approved'),
-  rejected('rejected', 'Rejected');
+  rejected('rejected', 'Rejected'),
+  suspended('suspended', 'Suspended by Admin'),
+  removed('removed', 'Removed by Admin');
 
   const HouseVerificationStatus(this.dbValue, this.label);
   final String dbValue;

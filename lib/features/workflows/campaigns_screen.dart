@@ -6,6 +6,7 @@ import '../../data/local/app_database.dart';
 import '../../data/repositories/carbon_repository_workflows.dart';
 import '../../domain/models/domain_enums.dart';
 import '../providers/app_providers.dart';
+import '../widgets/platform_image.dart';
 
 /// Plantation Campaigns & Tree Adoptions workspace.
 ///
@@ -49,7 +50,18 @@ class CampaignsScreen extends ConsumerWidget {
 
     final titleCtrl = TextEditingController();
     final descCtrl = TextEditingController();
+    final photoCtrl = TextEditingController();
+    final locationCtrl = TextEditingController();
     final targetCtrl = TextEditingController(text: '200');
+    final startCtrl = TextEditingController(
+      text: DateTime.now().toIso8601String().substring(0, 10),
+    );
+    final endCtrl = TextEditingController(
+      text: DateTime.now()
+          .add(const Duration(days: 60))
+          .toIso8601String()
+          .substring(0, 10),
+    );
 
     try {
       await showDialog<void>(
@@ -74,9 +86,37 @@ class CampaignsScreen extends ConsumerWidget {
                 ),
                 const SizedBox(height: 10),
                 TextField(
+                  controller: photoCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Campaign photo URL',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: locationCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Location',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
                   controller: targetCtrl,
                   keyboardType: TextInputType.number,
                   decoration: const InputDecoration(labelText: 'Target Trees'),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: startCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Start date (YYYY-MM-DD)',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: endCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'End date (YYYY-MM-DD)',
+                  ),
                 ),
               ],
             ),
@@ -95,9 +135,15 @@ class CampaignsScreen extends ConsumerWidget {
                       societyId: society.id,
                       title: titleCtrl.text,
                       description: descCtrl.text,
+                      photoUrl: photoCtrl.text,
+                      locationText: locationCtrl.text,
                       targetTrees: int.tryParse(targetCtrl.text.trim()) ?? 100,
-                      startDate: DateTime.now(),
-                      endDate: DateTime.now().add(const Duration(days: 60)),
+                      startDate:
+                          DateTime.tryParse(startCtrl.text.trim()) ??
+                          DateTime.now(),
+                      endDate:
+                          DateTime.tryParse(endCtrl.text.trim()) ??
+                          DateTime.now().add(const Duration(days: 60)),
                       createdBy: user.id,
                     );
                 ref.read(refreshCounterProvider.notifier).bump();
@@ -111,7 +157,11 @@ class CampaignsScreen extends ConsumerWidget {
     } finally {
       titleCtrl.dispose();
       descCtrl.dispose();
+      photoCtrl.dispose();
+      locationCtrl.dispose();
       targetCtrl.dispose();
+      startCtrl.dispose();
+      endCtrl.dispose();
     }
   }
 
@@ -472,12 +522,82 @@ class CampaignsScreen extends ConsumerWidget {
 
   // ---------------------------------------------------------------------------
   // Build
+  Future<void> _adminRemoveCampaignDialog(
+    BuildContext context,
+    WidgetRef ref,
+    PlantationCampaign campaign,
+  ) async {
+    final ctrl = TextEditingController();
+    try {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('Remove "${campaign.title}"?'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'The campaign is cancelled (soft delete), the creator is '
+                'notified and the action is logged.',
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: ctrl,
+                maxLines: 2,
+                decoration: const InputDecoration(labelText: 'Reason *'),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                if (ctrl.text.trim().isEmpty) return;
+                Navigator.pop(ctx, true);
+              },
+              child: const Text('Remove'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true) return;
+      final session = ref.read(sessionProvider).value;
+      final actorId = session?.user?.id;
+      if (actorId == null) return;
+      await ref.read(repositoryProvider).adminRemoveCampaign(
+            campaignId: campaign.id,
+            reason: ctrl.text,
+            actorId: actorId,
+          );
+      ref.read(refreshCounterProvider.notifier).bump();
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Campaign removed.')),
+        );
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Could not remove campaign: $e')));
+      }
+    } finally {
+      ctrl.dispose();
+    }
+  }
+
   // ---------------------------------------------------------------------------
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final session = ref.watch(sessionProvider).value;
     final role = session?.role ?? UserRole.resident;
     final campaignsAsync = ref.watch(campaignsProvider);
+    final approvedCountsAsync = ref.watch(campaignApprovedCountsProvider);
+    final approvedCounts =
+        approvedCountsAsync.value ?? const <String, int>{};
     final myAdoptionsAsync = ref.watch(myAdoptionsProvider);
     final pendingAsync = ref.watch(pendingAdoptionsProvider);
     final careToVerifyAsync = ref.watch(careLogsToVerifyProvider);
@@ -565,8 +685,9 @@ class CampaignsScreen extends ConsumerWidget {
                       }
                       return Column(
                         children: campaigns.map((c) {
+                          final approvedCount = approvedCounts[c.id] ?? 0;
                           final ratio = c.targetTrees > 0
-                              ? (c.plantedTrees / c.targetTrees).clamp(0.0, 1.0)
+                              ? (approvedCount / c.targetTrees).clamp(0.0, 1.0)
                               : 0.0;
                           return Card(
                             child: Padding(
@@ -574,6 +695,18 @@ class CampaignsScreen extends ConsumerWidget {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
+                                  if ((c.photoUrl ?? '').trim().isNotEmpty) ...[
+                                    ClipRRect(
+                                      borderRadius: BorderRadius.circular(8),
+                                      child: buildPlatformImage(
+                                        c.photoUrl!,
+                                        width: double.infinity,
+                                        height: 150,
+                                        fit: BoxFit.cover,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 10),
+                                  ],
                                   Row(
                                     children: [
                                       const Icon(
@@ -597,11 +730,39 @@ class CampaignsScreen extends ConsumerWidget {
                                           CampaignStatus.fromDb(c.status).label,
                                         ),
                                       ),
+                                      if (canManage &&
+                                          c.status !=
+                                              CampaignStatus.cancelled.dbValue)
+                                        IconButton(
+                                          tooltip: 'Remove campaign',
+                                          icon: const Icon(
+                                            Icons.delete_outline,
+                                          ),
+                                          onPressed: () =>
+                                              _adminRemoveCampaignDialog(
+                                                context,
+                                                ref,
+                                                c,
+                                              ),
+                                        ),
                                     ],
                                   ),
                                   if (c.description.isNotEmpty) ...[
                                     const SizedBox(height: 6),
                                     Text(c.description),
+                                  ],
+                                  if (c.locationText.trim().isNotEmpty) ...[
+                                    const SizedBox(height: 6),
+                                    Row(
+                                      children: [
+                                        const Icon(
+                                          Icons.place_outlined,
+                                          size: 16,
+                                        ),
+                                        const SizedBox(width: 4),
+                                        Expanded(child: Text(c.locationText)),
+                                      ],
+                                    ),
                                   ],
                                   const SizedBox(height: 10),
                                   LinearProgressIndicator(
@@ -615,7 +776,7 @@ class CampaignsScreen extends ConsumerWidget {
                                         MainAxisAlignment.spaceBetween,
                                     children: [
                                       Text(
-                                        '${c.plantedTrees} / ${c.targetTrees} trees planted',
+                                        '$approvedCount / ${c.targetTrees} trees adopted & approved',
                                         style: Theme.of(
                                           context,
                                         ).textTheme.bodySmall,

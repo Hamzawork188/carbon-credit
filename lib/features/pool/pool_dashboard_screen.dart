@@ -10,6 +10,7 @@ import '../../domain/models/tree_summary.dart';
 import '../../domain/services/pool_location_filter.dart';
 import '../providers/app_providers.dart';
 import '../widgets/carbon_cards.dart';
+import '../widgets/tree_measurement_countdown.dart';
 
 /// Pool Overview screen (visible to Pool Admins and Super Admins):
 /// Displays Pool totals, estimated credits with range, and a read-only list of
@@ -45,17 +46,18 @@ class PoolDashboardScreen extends ConsumerWidget {
         context: context,
         builder: (ctx) => StatefulBuilder(
           builder: (ctx, setLocal) {
-            final filtered = allSocieties
-                .where(
-                  (s) => PoolLocationFilter.matches(
-                    name: s.name,
-                    city: s.city,
-                    country: s.country,
-                    query: queryCtrl.text,
-                  ),
-                )
-                .toList()
-              ..sort((a, b) => a.city.compareTo(b.city));
+            final filtered =
+                allSocieties
+                    .where(
+                      (s) => PoolLocationFilter.matches(
+                        name: s.name,
+                        city: s.city,
+                        country: s.country,
+                        query: queryCtrl.text,
+                      ),
+                    )
+                    .toList()
+                  ..sort((a, b) => a.city.compareTo(b.city));
 
             final availableToSelect = filtered
                 .where((s) => s.poolId != pool.poolId)
@@ -87,12 +89,11 @@ class PoolDashboardScreen extends ConsumerWidget {
                         final label = f.isEmpty ? 'All' : f;
                         final isSelected =
                             queryCtrl.text.trim().toLowerCase() ==
-                                f.toLowerCase();
+                            f.toLowerCase();
                         return ChoiceChip(
                           label: Text(label),
                           selected: isSelected,
-                          onSelected: (_) =>
-                              setLocal(() => queryCtrl.text = f),
+                          onSelected: (_) => setLocal(() => queryCtrl.text = f),
                         );
                       }).toList(),
                     ),
@@ -126,19 +127,19 @@ class PoolDashboardScreen extends ConsumerWidget {
                               itemBuilder: (_, i) {
                                 final s = filtered[i];
                                 final alreadyInPool = s.poolId == pool.poolId;
-                                final checked = alreadyInPool ||
-                                    selectedIds.contains(s.id);
+                                final checked =
+                                    alreadyInPool || selectedIds.contains(s.id);
                                 return CheckboxListTile(
                                   value: checked,
                                   onChanged: alreadyInPool
                                       ? null
                                       : (val) => setLocal(() {
-                                            if (val == true) {
-                                              selectedIds.add(s.id);
-                                            } else {
-                                              selectedIds.remove(s.id);
-                                            }
-                                          }),
+                                          if (val == true) {
+                                            selectedIds.add(s.id);
+                                          } else {
+                                            selectedIds.remove(s.id);
+                                          }
+                                        }),
                                   title: Text(s.name),
                                   subtitle: Text(
                                     '${s.city}, ${s.country}'
@@ -231,104 +232,111 @@ class PoolDashboardScreen extends ConsumerWidget {
                     ),
             )
           : null,
-      body: poolAsync.when(
-        data: (pool) {
-          if (pool == null) {
-            return const Center(
-              child: Padding(
-                padding: EdgeInsets.all(24),
-                child: Text(
-                  'No pool assigned to this account yet. Contact a Super Admin.',
-                  textAlign: TextAlign.center,
-                ),
-              ),
-            );
-          }
-
-          return ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              StockAndFluxSummaryCard(
-                title: pool.name,
-                subtitle: pool.region.isEmpty
-                    ? pool.country
-                    : '${pool.region}, ${pool.country}',
-                stockTonnes: pool.stockCo2eTonnes,
-                stockRange: pool.stockRangeTonnes,
-                annualCaptureTonnes: pool.annualCaptureTonnes,
-                hasModelledFlux: pool.hasModelledFlux,
-                treeCount: pool.aliveTreeCount,
-              ),
-              const SizedBox(height: 8),
-              Card(
+      body: TreeMeasurementClockBuilder(
+        builder: (context, _) => poolAsync.when(
+          data: (pool) {
+            if (pool == null) {
+              return const Center(
                 child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Wrap(
-                    spacing: 12,
-                    runSpacing: 8,
-                    children: [
-                      Chip(
-                        avatar: const Icon(Icons.workspaces_outlined, size: 18),
-                        label: Text('Groups / Estates: ${pool.groupCount}'),
-                      ),
-                      Chip(
-                        avatar: const Icon(Icons.home_work_outlined, size: 18),
-                        label: Text('Units: ${pool.unitCount}'),
-                      ),
-                      Chip(
-                        avatar: const Icon(Icons.park_outlined, size: 18),
-                        label: Text('Alive Trees: ${pool.aliveTreeCount}'),
-                      ),
-                    ],
+                  padding: EdgeInsets.all(24),
+                  child: Text(
+                    'No pool assigned to this account yet. Contact a Super Admin.',
+                    textAlign: TextAlign.center,
                   ),
                 ),
-              ),
-              const SizedBox(height: 8),
-              EstimatedCreditCard(creditEstimate: pool.creditEstimate),
-              const SizedBox(height: 12),
-              Text(
-                'Groups / Estates (${pool.groups.length})',
-                style: Theme.of(context)
-                    .textTheme
-                    .titleMedium
-                    ?.copyWith(fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 8),
-              if (pool.groups.isEmpty)
-                const Card(
+              );
+            }
+
+            return ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                StockAndFluxSummaryCard(
+                  title: pool.name,
+                  subtitle: pool.region.isEmpty
+                      ? pool.country
+                      : '${pool.region}, ${pool.country}',
+                  stockTonnes: pool.stockCo2eTonnes,
+                  stockRange: pool.stockRangeTonnes,
+                  annualCaptureTonnes: pool.annualCaptureTonnes,
+                  hasModelledFlux: pool.hasModelledFlux,
+                  treeCount: pool.aliveTreeCount,
+                ),
+                const SizedBox(height: 8),
+                Card(
                   child: Padding(
-                    padding: EdgeInsets.all(20),
-                    child: Text('No groups assigned to this pool yet.'),
-                  ),
-                )
-              else
-                ...pool.groups.map(
-                  (group) => _PoolGroupCard(
-                    group: group,
-                    onTap: () => context.push('/group/${group.societyId}'),
-                    onRemove: isSuperAdmin
-                        ? () async {
-                            await ref
-                                .read(repositoryProvider)
-                                .assignSocietyToPool(
-                                  societyId: group.societyId,
-                                  poolId: null,
-                                  actorId: session!.user!.id,
-                                );
-                            try {
-                              await ref.read(syncServiceProvider).syncAll();
-                            } catch (_) {}
-                            ref.read(refreshCounterProvider.notifier).bump();
-                          }
-                        : null,
+                    padding: const EdgeInsets.all(14),
+                    child: Wrap(
+                      spacing: 12,
+                      runSpacing: 8,
+                      children: [
+                        Chip(
+                          avatar: const Icon(
+                            Icons.workspaces_outlined,
+                            size: 18,
+                          ),
+                          label: Text('Groups / Estates: ${pool.groupCount}'),
+                        ),
+                        Chip(
+                          avatar: const Icon(
+                            Icons.home_work_outlined,
+                            size: 18,
+                          ),
+                          label: Text('Units: ${pool.unitCount}'),
+                        ),
+                        Chip(
+                          avatar: const Icon(Icons.park_outlined, size: 18),
+                          label: Text('Alive Trees: ${pool.aliveTreeCount}'),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-              const SizedBox(height: 24),
-            ],
-          );
-        },
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (err, _) => Center(child: Text('Error loading pool: $err')),
+                const SizedBox(height: 8),
+                EstimatedCreditCard(creditEstimate: pool.creditEstimate),
+                const SizedBox(height: 12),
+                Text(
+                  'Groups / Estates (${pool.groups.length})',
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                if (pool.groups.isEmpty)
+                  const Card(
+                    child: Padding(
+                      padding: EdgeInsets.all(20),
+                      child: Text('No groups assigned to this pool yet.'),
+                    ),
+                  )
+                else
+                  ...pool.groups.map(
+                    (group) => _PoolGroupCard(
+                      group: group,
+                      onTap: () => context.push('/group/${group.societyId}'),
+                      onRemove: isSuperAdmin
+                          ? () async {
+                              await ref
+                                  .read(repositoryProvider)
+                                  .assignSocietyToPool(
+                                    societyId: group.societyId,
+                                    poolId: null,
+                                    actorId: session!.user!.id,
+                                  );
+                              try {
+                                await ref.read(syncServiceProvider).syncAll();
+                              } catch (_) {}
+                              ref.read(refreshCounterProvider.notifier).bump();
+                            }
+                          : null,
+                    ),
+                  ),
+                const SizedBox(height: 24),
+              ],
+            );
+          },
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error: (err, _) => Center(child: Text('Error loading pool: $err')),
+        ),
       ),
     );
   }
@@ -359,8 +367,10 @@ class _PoolGroupCard extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  Icon(Icons.location_city_outlined,
-                      color: AppTheme.accentOf(context)),
+                  Icon(
+                    Icons.location_city_outlined,
+                    color: AppTheme.accentOf(context),
+                  ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Column(
@@ -368,9 +378,7 @@ class _PoolGroupCard extends StatelessWidget {
                       children: [
                         Text(
                           group.name,
-                          style: Theme.of(context)
-                              .textTheme
-                              .titleSmall
+                          style: Theme.of(context).textTheme.titleSmall
                               ?.copyWith(fontWeight: FontWeight.bold),
                         ),
                         Text(
@@ -398,8 +406,10 @@ class _PoolGroupCard extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('Stock',
-                            style: Theme.of(context).textTheme.labelSmall),
+                        Text(
+                          'Stock',
+                          style: Theme.of(context).textTheme.labelSmall,
+                        ),
                         Text(
                           '${AppFormatters.tonnes(group.stockCo2eTonnes)} CO₂e',
                           style: const TextStyle(fontWeight: FontWeight.w600),
@@ -411,8 +421,10 @@ class _PoolGroupCard extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('Annual Capture',
-                            style: Theme.of(context).textTheme.labelSmall),
+                        Text(
+                          'Annual Capture',
+                          style: Theme.of(context).textTheme.labelSmall,
+                        ),
                         Text(
                           '${AppFormatters.tonnes(group.annualCaptureTonnes)}/yr',
                           style: const TextStyle(fontWeight: FontWeight.w600),
@@ -424,8 +436,10 @@ class _PoolGroupCard extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('Est. Credits',
-                            style: Theme.of(context).textTheme.labelSmall),
+                        Text(
+                          'Est. Credits',
+                          style: Theme.of(context).textTheme.labelSmall,
+                        ),
                         Text(
                           '${est.estimatedCredits.toStringAsFixed(3)}/yr',
                           style: const TextStyle(

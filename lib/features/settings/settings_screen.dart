@@ -6,6 +6,7 @@ import '../../core/constants/app_constants.dart';
 import '../../core/localization/app_localizations.dart';
 import '../../core/utils/formatters.dart';
 import '../../domain/models/domain_enums.dart';
+import '../auth/sign_out_confirmation.dart';
 import '../providers/app_providers.dart';
 import '../widgets/password_field.dart';
 
@@ -41,11 +42,9 @@ class SettingsScreen extends ConsumerWidget {
               onPressed: () async {
                 final val = ctrl.text.trim();
                 if (val.isEmpty) return;
-                await ref.read(repositoryProvider).updateSetting(
-                      settingKey,
-                      val,
-                      actorId: actorId,
-                    );
+                await ref
+                    .read(repositoryProvider)
+                    .updateSetting(settingKey, val, actorId: actorId);
                 ref.read(refreshCounterProvider.notifier).bump();
                 if (ctx.mounted) Navigator.pop(ctx);
               },
@@ -99,9 +98,7 @@ class SettingsScreen extends ConsumerWidget {
                         children: [
                           Text(
                             user.name,
-                            style: Theme.of(context)
-                                .textTheme
-                                .titleMedium
+                            style: Theme.of(context).textTheme.titleMedium
                                 ?.copyWith(fontWeight: FontWeight.w600),
                           ),
                           const SizedBox(height: 2),
@@ -149,8 +146,9 @@ class SettingsScreen extends ConsumerWidget {
                               children: [
                                 Text(
                                   l10n.t('language'),
-                                  style:
-                                      Theme.of(context).textTheme.titleMedium,
+                                  style: Theme.of(
+                                    context,
+                                  ).textTheme.titleMedium,
                                 ),
                                 Text(
                                   locale.languageCode == 'ur'
@@ -198,15 +196,16 @@ class SettingsScreen extends ConsumerWidget {
                               children: [
                                 Text(
                                   'Appearance Mode',
-                                  style:
-                                      Theme.of(context).textTheme.titleMedium,
+                                  style: Theme.of(
+                                    context,
+                                  ).textTheme.titleMedium,
                                 ),
                                 Text(
                                   themeMode == ThemeMode.dark
                                       ? 'Dark Mode'
                                       : (themeMode == ThemeMode.light
-                                          ? 'Light Mode'
-                                          : 'System Default'),
+                                            ? 'Light Mode'
+                                            : 'System Default'),
                                   style: Theme.of(context).textTheme.bodySmall,
                                 ),
                               ],
@@ -220,11 +219,17 @@ class SettingsScreen extends ConsumerWidget {
                         child: SegmentedButton<ThemeMode>(
                           segments: const [
                             ButtonSegment(
-                                value: ThemeMode.system, label: Text('Auto')),
+                              value: ThemeMode.system,
+                              label: Text('Auto'),
+                            ),
                             ButtonSegment(
-                                value: ThemeMode.light, label: Text('Light')),
+                              value: ThemeMode.light,
+                              label: Text('Light'),
+                            ),
                             ButtonSegment(
-                                value: ThemeMode.dark, label: Text('Dark')),
+                              value: ThemeMode.dark,
+                              label: Text('Dark'),
+                            ),
                           ],
                           selected: {themeMode},
                           onSelectionChanged: (selected) {
@@ -252,8 +257,8 @@ class SettingsScreen extends ConsumerWidget {
                     !ref.watch(syncServiceProvider).isConfigured
                         ? 'Offline local mode (Supabase .env not configured)'
                         : (ref.watch(syncServiceProvider).hasCloudSession
-                            ? 'Supabase cloud session active'
-                            : 'Supabase configured (sign in with Cloud Email/OTP to sync)'),
+                              ? 'Supabase cloud session active'
+                              : 'Supabase configured (sign in with Cloud Email/OTP to sync)'),
                   ),
                   onTap: () async {
                     final report = await ref
@@ -374,8 +379,9 @@ class SettingsScreen extends ConsumerWidget {
                                   (l) => ListTile(
                                     dense: true,
                                     title: Text('${l.action} • ${l.entity}'),
-                                    subtitle:
-                                        Text(AppFormatters.dateTime(l.timestamp)),
+                                    subtitle: Text(
+                                      AppFormatters.dateTime(l.timestamp),
+                                    ),
                                   ),
                                 )
                                 .toList(),
@@ -393,12 +399,17 @@ class SettingsScreen extends ConsumerWidget {
                 ),
                 const Divider(height: 1),
                 ListTile(
-                  leading: Icon(Icons.delete_forever, color: Colors.red.shade700),
+                  leading: Icon(
+                    Icons.delete_forever,
+                    color: Colors.red.shade700,
+                  ),
                   title: Text(
                     'Delete My Data & Account',
                     style: TextStyle(color: Colors.red.shade700),
                   ),
-                  subtitle: const Text('Removes your profile, trees, and measurements'),
+                  subtitle: const Text(
+                    'Removes your profile, trees, and measurements',
+                  ),
                   onTap: () async {
                     final ok = await showDialog<bool>(
                       context: context,
@@ -414,7 +425,8 @@ class SettingsScreen extends ConsumerWidget {
                           ),
                           ElevatedButton(
                             style: ElevatedButton.styleFrom(
-                                backgroundColor: Colors.red.shade700),
+                              backgroundColor: Colors.red.shade700,
+                            ),
                             onPressed: () => Navigator.pop(ctx, true),
                             child: const Text('Delete'),
                           ),
@@ -430,7 +442,7 @@ class SettingsScreen extends ConsumerWidget {
                 ListTile(
                   leading: const Icon(Icons.logout),
                   title: const Text('Sign Out'),
-                  onTap: () => ref.read(sessionProvider.notifier).signOut(),
+                  onTap: () => showSignOutConfirmation(context, ref),
                 ),
               ],
             ),
@@ -492,8 +504,7 @@ class _ChangePasswordDialog extends ConsumerStatefulWidget {
       _ChangePasswordDialogState();
 }
 
-class _ChangePasswordDialogState
-    extends ConsumerState<_ChangePasswordDialog> {
+class _ChangePasswordDialogState extends ConsumerState<_ChangePasswordDialog> {
   final _currentCtrl = TextEditingController();
   final _newCtrl = TextEditingController();
   final _confirmCtrl = TextEditingController();
@@ -514,7 +525,9 @@ class _ChangePasswordDialogState
       return;
     }
     if (_newCtrl.text.length < 8) {
-      setState(() => _errorText = 'New password must be at least 8 characters.');
+      setState(
+        () => _errorText = 'New password must be at least 8 characters.',
+      );
       return;
     }
     if (_newCtrl.text != _confirmCtrl.text) {
@@ -526,7 +539,9 @@ class _ChangePasswordDialogState
       _saving = true;
       _errorText = null;
     });
-    final message = await ref.read(sessionProvider.notifier).changePassword(
+    final message = await ref
+        .read(sessionProvider.notifier)
+        .changePassword(
           currentPassword: _currentCtrl.text,
           newPassword: _newCtrl.text,
         );
@@ -534,7 +549,9 @@ class _ChangePasswordDialogState
     if (message == null) {
       final messenger = ScaffoldMessenger.of(context);
       Navigator.pop(context);
-      messenger.showSnackBar(const SnackBar(content: Text('Password updated.')));
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Password updated.')),
+      );
     } else {
       setState(() {
         _saving = false;

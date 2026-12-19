@@ -51,6 +51,7 @@ void main() {
       speciesId: 'other',
       label: 'Neem #1',
       createdBy: user.id,
+      fromApprovedRequest: true,
     );
 
     await tester.pumpWidget(
@@ -85,7 +86,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.textContaining('Live Result Preview'), findsOneWidget);
-    expect(find.textContaining('755.0 kg'), findsOneWidget);
+    expect(find.textContaining('767.1 kg'), findsOneWidget);
 
     // Trigger FR-14 warning with small circumference
     await tester.scrollUntilVisible(

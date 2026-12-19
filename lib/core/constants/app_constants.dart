@@ -7,7 +7,8 @@ class AppConstants {
 
   // Default calculation parameters (Section 8 & 9.3)
   static const double defaultWoodDensityGPerCm3 = 0.60;
-  static const double defaultRootShootRatio = 0.24;
+  // root:shoot = 0.26 => total biomass = AGB * 1.26 (per tree-tracking spec).
+  static const double defaultRootShootRatio = 0.26;
   static const double defaultCarbonFraction = 0.47;
   static const double co2ToCarbonFactor = 44.0 / 12.0; // ~3.6667
   static const double defaultUncertaintyPercent = 20.0;

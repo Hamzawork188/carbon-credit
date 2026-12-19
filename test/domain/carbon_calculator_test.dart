@@ -35,11 +35,11 @@ void main() {
 
       expect(result.dbhCm, closeTo(30.0, 0.01));
       expect(result.agbKg, closeTo(353.3, 1.0));
-      expect(result.bgbKg, closeTo(84.8, 1.0));
-      expect(result.totalBiomassKg, closeTo(438.1, 1.0));
-      expect(result.carbonKg, closeTo(205.9, 1.0));
-      expect(result.co2eKg, closeTo(755.0, 1.5));
-      expect(result.co2eTonnes, closeTo(0.755, 0.0015));
+      expect(result.bgbKg, closeTo(91.9, 1.0));
+      expect(result.totalBiomassKg, closeTo(445.1, 1.0));
+      expect(result.carbonKg, closeTo(209.2, 1.0));
+      expect(result.co2eKg, closeTo(767.1, 1.5));
+      expect(result.co2eTonnes, closeTo(0.7671, 0.0015));
       expect(result.usedDefaultDensity, isFalse);
       expect(result.formulaVersion, 'chave_2014_v1');
 

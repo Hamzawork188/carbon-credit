@@ -2,7 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../data/local/app_database.dart';
 import '../../domain/models/domain_enums.dart';
+import '../auth/sign_out_confirmation.dart';
+import '../auth/country_region_picker.dart';
 import '../providers/app_providers.dart';
 
 /// Society onboarding & Resident House Verification application screen.
@@ -33,6 +36,8 @@ class _SocietyOnboardingScreenState
   final _nameController = TextEditingController();
   final _cityController = TextEditingController();
   final _countryController = TextEditingController(text: 'Pakistan');
+  final _regionController = TextEditingController();
+  final _districtController = TextEditingController();
 
   PropertyOwnershipStatus _ownership = PropertyOwnershipStatus.owner;
   bool _skipCnicForTesting = true;
@@ -50,6 +55,8 @@ class _SocietyOnboardingScreenState
     _nameController.dispose();
     _cityController.dispose();
     _countryController.dispose();
+    _regionController.dispose();
+    _districtController.dispose();
     super.dispose();
   }
 
@@ -168,8 +175,12 @@ class _SocietyOnboardingScreenState
 
   Future<void> _createSociety() async {
     if (_nameController.text.trim().isEmpty ||
-        _cityController.text.trim().isEmpty) {
-      setState(() => _error = 'Enter both society name and city.');
+        _countryController.text.trim().isEmpty ||
+        _regionController.text.trim().isEmpty ||
+        _cityController.text.trim().isEmpty ||
+        (_countryController.text.trim() == 'Pakistan' &&
+            _districtController.text.trim().isEmpty)) {
+      setState(() => _error = 'Enter the name and complete society location.');
       return;
     }
     setState(() {
@@ -181,6 +192,8 @@ class _SocietyOnboardingScreenState
         .createSociety(
           name: _nameController.text.trim(),
           city: _cityController.text.trim(),
+          region: _regionController.text.trim(),
+          district: _districtController.text.trim(),
           country: _countryController.text.trim().isEmpty
               ? 'Pakistan'
               : _countryController.text.trim(),
@@ -194,6 +207,39 @@ class _SocietyOnboardingScreenState
     final societiesAsync = ref.watch(allSocietiesProvider);
     final isResident = session?.role.isResidentLike ?? false;
     final isCommercial = session?.role.isCommercial ?? false;
+    final profile = session?.user;
+    final locationFilteredSocieties = societiesAsync.whenOrNull(
+      data: (societies) {
+        if (profile == null || profile.country.trim().isEmpty) return societies;
+        final country = profile.country.trim().toLowerCase();
+        final region = profile.region.trim().toLowerCase();
+        final district = profile.district.trim().toLowerCase();
+        final city = profile.city.trim().toLowerCase();
+        return societies.where((society) {
+          final regionMatches =
+              region.isEmpty ||
+              society.region.trim().toLowerCase() == region ||
+              (society.region.isEmpty &&
+                  (society.city.trim().toLowerCase() == region ||
+                      society.city.trim().toLowerCase() == district));
+          final isGovernment = profile.jurisdictionType == 'government';
+          final districtMatches =
+              district.isEmpty ||
+              society.district.trim().toLowerCase() == district ||
+              (society.district.trim().isEmpty &&
+                  society.city.trim().toLowerCase() == district);
+          final cityMatches = district.isNotEmpty
+              ? districtMatches
+              : city.isEmpty ||
+                    society.city.trim().isEmpty ||
+                    society.city.trim().toLowerCase() == city;
+          return society.country.trim().toLowerCase() == country &&
+              regionMatches &&
+              cityMatches &&
+              society.isGovernmentRegion == isGovernment;
+        }).toList();
+      },
+    );
 
     return Scaffold(
       appBar: AppBar(
@@ -202,7 +248,7 @@ class _SocietyOnboardingScreenState
           IconButton(
             tooltip: 'Sign out',
             icon: const Icon(Icons.logout),
-            onPressed: () => ref.read(sessionProvider.notifier).signOut(),
+            onPressed: () => showSignOutConfirmation(context, ref),
           ),
         ],
       ),
@@ -244,12 +290,13 @@ class _SocietyOnboardingScreenState
                   societiesAsync.when(
                     loading: () => const SizedBox.shrink(),
                     error: (_, _) => const SizedBox.shrink(),
-                    data: (socs) => socs.isEmpty
+                    data: (_) =>
+                        (locationFilteredSocieties ?? const <Society>[]).isEmpty
                         ? const SizedBox.shrink()
                         : Wrap(
                             spacing: 8,
                             runSpacing: 6,
-                            children: socs
+                            children: locationFilteredSocieties!
                                 .map(
                                   (s) => ActionChip(
                                     avatar: const Icon(
@@ -409,17 +456,27 @@ class _SocietyOnboardingScreenState
                       ),
                     ),
                     const SizedBox(height: 12),
-                    TextField(
-                      controller: _cityController,
-                      decoration: const InputDecoration(
-                        labelText: 'City',
-                        hintText: 'e.g. Islamabad',
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: _countryController,
-                      decoration: const InputDecoration(labelText: 'Country'),
+                    CountryRegionPicker(
+                      country: _countryController.text,
+                      region: _regionController.text,
+                      district: _districtController.text,
+                      city: _cityController.text,
+                      cityController: _cityController,
+                      onCountryChanged: (value) => setState(() {
+                        _countryController.text = value;
+                        _regionController.clear();
+                        _districtController.clear();
+                        _cityController.clear();
+                      }),
+                      onRegionChanged: (value) => setState(() {
+                        _regionController.text = value;
+                        _districtController.clear();
+                        _cityController.clear();
+                      }),
+                      onDistrictChanged: (value) => setState(() {
+                        _districtController.text = value;
+                        _cityController.clear();
+                      }),
                     ),
                     const SizedBox(height: 12),
                     FilledButton(

@@ -12,6 +12,7 @@ class Pools extends Table {
   TextColumn get country => text().withDefault(const Constant('Pakistan'))();
   DateTimeColumn get createdAt => dateTime()();
   DateTimeColumn get updatedAt => dateTime()();
+  DateTimeColumn get archivedAt => dateTime().nullable()();
   BoolColumn get synced => boolean().withDefault(const Constant(false))();
 
   @override
@@ -23,7 +24,11 @@ class Societies extends Table {
   TextColumn get poolId => text().nullable()();
   TextColumn get name => text()();
   TextColumn get city => text()();
+  TextColumn get region => text().withDefault(const Constant(''))();
+  TextColumn get district => text().withDefault(const Constant(''))();
   TextColumn get country => text().withDefault(const Constant('Pakistan'))();
+  BoolColumn get isGovernmentRegion =>
+      boolean().withDefault(const Constant(false))();
   TextColumn get inviteCode => text()();
   TextColumn get status => text().withDefault(const Constant('approved'))();
   DateTimeColumn get deletedAt => dateTime().nullable()();
@@ -52,6 +57,11 @@ class Users extends Table {
   TextColumn get buyerType =>
       text().withDefault(const Constant('individual'))();
   TextColumn get country => text().withDefault(const Constant('Pakistan'))();
+  TextColumn get region => text().withDefault(const Constant(''))();
+  TextColumn get district => text().withDefault(const Constant(''))();
+  TextColumn get city => text().withDefault(const Constant(''))();
+  TextColumn get jurisdictionType =>
+      text().withDefault(const Constant('society'))();
   TextColumn get address => text().withDefault(const Constant(''))();
   TextColumn get contactPerson => text().withDefault(const Constant(''))();
   BoolColumn get buyerVerified =>
@@ -175,6 +185,8 @@ class Trees extends Table {
   TextColumn get verificationStatus =>
       text().withDefault(const Constant('pending_verification'))();
   TextColumn get verifiedBy => text().nullable()();
+  DateTimeColumn get lastMeasuredAt => dateTime().nullable()();
+  DateTimeColumn get nextDueAt => dateTime().nullable()();
   BoolColumn get isUnsupportedForm =>
       boolean().withDefault(const Constant(false))();
   BoolColumn get isDemoData => boolean().withDefault(const Constant(false))();
@@ -210,6 +222,32 @@ class TreeRequests extends Table {
   DateTimeColumn get inspectionDate => dateTime().nullable()();
   TextColumn get reviewedBy => text().nullable()();
   TextColumn get approvedTreeId => text().nullable()();
+  DateTimeColumn get createdAt => dateTime()();
+  DateTimeColumn get updatedAt => dateTime()();
+  BoolColumn get synced => boolean().withDefault(const Constant(false))();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+/// Officer re-verification of an existing tree.
+///
+/// A row is created when an admin asks for re-verification (status
+/// `requested`) or when an officer starts one directly (`pending`). The tree
+/// keeps its previous verification status until the officer records a decision;
+/// approved re-verifications add a new measurement and never issue credits.
+class TreeReverifications extends Table {
+  TextColumn get id => text()();
+  TextColumn get treeId => text()();
+  TextColumn get societyId => text()();
+  TextColumn get requestedBy => text().nullable()();
+  TextColumn get reason => text().withDefault(const Constant(''))();
+  TextColumn get status => text().withDefault(const Constant('pending'))();
+  TextColumn get photoUrl => text().nullable()();
+  RealColumn get circumferenceCm => real().nullable()();
+  RealColumn get heightM => real().nullable()();
+  TextColumn get officerNotes => text().withDefault(const Constant(''))();
+  TextColumn get reviewedBy => text().nullable()();
   DateTimeColumn get createdAt => dateTime()();
   DateTimeColumn get updatedAt => dateTime()();
   BoolColumn get synced => boolean().withDefault(const Constant(false))();
@@ -259,10 +297,38 @@ class Measurements extends Table {
   TextColumn get paramsJson => text().withDefault(const Constant('{}'))();
   TextColumn get flag => text().withDefault(const Constant('none'))();
   TextColumn get flagReason => text().nullable()();
+
+  /// pending | approved | rejected. Source of truth for whether the row counts.
+  TextColumn get status => text().withDefault(const Constant('approved'))();
+
+  /// User who submitted the field reading (created_by is kept for audit).
+  TextColumn get submittedBy => text().withDefault(const Constant(''))();
   TextColumn get verifiedBy => text().nullable()();
   TextColumn get createdBy => text()();
   DateTimeColumn get createdAt => dateTime()();
   DateTimeColumn get updatedAt => dateTime()();
+  BoolColumn get synced => boolean().withDefault(const Constant(false))();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+/// Append-only per-tree credit ledger.
+///
+/// Each row records a credit issuance and the cumulative approved CO2e at the
+/// moment of issuance, which is the "highest CO2e already credited" used to
+/// prevent double counting on later measurements.
+class TreeCreditLedger extends Table {
+  TextColumn get id => text()();
+  TextColumn get treeId => text()();
+  TextColumn get societyId => text().nullable()();
+  TextColumn get measurementId => text().nullable()();
+  RealColumn get creditedCo2eKg => real()();
+  RealColumn get cumulativeCo2eKg => real()();
+  TextColumn get issuedBy => text()();
+  TextColumn get notes => text().withDefault(const Constant(''))();
+  DateTimeColumn get issuedAt => dateTime()();
+  DateTimeColumn get createdAt => dateTime()();
   BoolColumn get synced => boolean().withDefault(const Constant(false))();
 
   @override
@@ -294,6 +360,8 @@ class PlantationCampaigns extends Table {
   TextColumn get areaId => text().nullable()();
   TextColumn get title => text()();
   TextColumn get description => text().withDefault(const Constant(''))();
+  TextColumn get photoUrl => text().nullable()();
+  TextColumn get locationText => text().withDefault(const Constant(''))();
   IntColumn get targetTrees => integer().withDefault(const Constant(50))();
   IntColumn get plantedTrees => integer().withDefault(const Constant(0))();
   DateTimeColumn get startDate => dateTime()();
@@ -648,8 +716,10 @@ class AuditLogs extends Table {
     SpeciesTable,
     Trees,
     TreeRequests,
+    TreeReverifications,
     TreeInspections,
     Measurements,
+    TreeCreditLedger,
     CarbonCalculations,
     PlantationCampaigns,
     TreeAdoptions,
@@ -676,7 +746,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 10;
+  int get schemaVersion => 17;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -773,6 +843,51 @@ class AppDatabase extends _$AppDatabase {
       }
       if (from < 10) {
         await m.addColumn(users, users.registrationCompleted);
+      }
+      if (from < 11) {
+        await m.addColumn(measurements, measurements.status);
+        await m.addColumn(measurements, measurements.submittedBy);
+        await m.createTable(treeCreditLedger);
+        // Existing rows: legacy "none" counts, "flagged"/"rejected" don't.
+        await customStatement(
+          "UPDATE measurements SET status = CASE "
+          "WHEN flag = 'none' THEN 'approved' "
+          "WHEN flag = 'rejected' THEN 'rejected' "
+          "ELSE 'pending' END "
+          "WHERE status IS NULL OR status = 'approved'",
+        );
+        await customStatement(
+          'UPDATE measurements SET submitted_by = created_by '
+          "WHERE submitted_by = ''",
+        );
+      }
+      if (from < 12) {
+        await m.createTable(treeReverifications);
+      }
+      if (from < 13) {
+        await m.addColumn(plantationCampaigns, plantationCampaigns.photoUrl);
+        await m.addColumn(
+          plantationCampaigns,
+          plantationCampaigns.locationText,
+        );
+      }
+      if (from < 14) {
+        await m.addColumn(trees, trees.lastMeasuredAt);
+        await m.addColumn(trees, trees.nextDueAt);
+      }
+      if (from < 15) {
+        await m.addColumn(pools, pools.archivedAt);
+        await m.addColumn(societies, societies.region);
+        await m.addColumn(societies, societies.isGovernmentRegion);
+        await m.addColumn(users, users.region);
+        await m.addColumn(users, users.jurisdictionType);
+      }
+      if (from < 16) {
+        await m.addColumn(users, users.district);
+        await m.addColumn(users, users.city);
+      }
+      if (from < 17) {
+        await m.addColumn(societies, societies.district);
       }
     },
   );

@@ -40,7 +40,27 @@ void main() {
     );
 
     expect(purchase.invoiceNumber, startsWith('INV-'));
-    expect(purchase.status, PurchaseStatus.paid.dbValue);
+    expect(purchase.status, PurchaseStatus.requested.dbValue);
+
+    final allUsers = await repo.getAllUsers();
+    final admin = allUsers.firstWhere(
+      (u) =>
+          u.role == UserRole.societyAdmin.dbValue &&
+          u.societyId == listing.societyId,
+    );
+    final confirmed = await repo.confirmPendingPurchase(
+      purchaseId: purchase.id,
+      actorId: admin.id,
+    );
+    expect(confirmed.status, PurchaseStatus.paid.dbValue);
+
+    await expectLater(
+      () => repo.confirmPendingPurchase(
+        purchaseId: purchase.id,
+        actorId: admin.id,
+      ),
+      throwsStateError,
+    );
 
     final after = await repo.getMarketplaceListings();
     final updated = after.firstWhere((l) => l.id == listing.id);

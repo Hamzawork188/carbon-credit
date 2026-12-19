@@ -16,7 +16,6 @@ import '../../domain/models/domain_enums.dart';
 import '../../domain/services/carbon_calculator.dart';
 import '../../domain/services/measurement_validator.dart';
 import '../providers/app_providers.dart';
-import 'guided_measure_screen.dart';
 
 /// Measure Tree screen (FR-11, FR-12, FR-13, FR-14, FR-15, FR-16).
 /// Includes V2 sensor-based Height Angle Tool: H = d * tan(theta) + eye_height.
@@ -35,6 +34,7 @@ class _MeasureTreeScreenState extends ConsumerState<MeasureTreeScreen> {
   MeasurementMethod _method = MeasurementMethod.tape;
   DateTime _measuredAt = DateTime.now();
   String? _photoPath;
+  XFile? _photoFile;
   double? _lat;
   double? _lng;
   bool _saving = false;
@@ -59,29 +59,6 @@ class _MeasureTreeScreenState extends ConsumerState<MeasureTreeScreen> {
     }
   }
 
-  Future<void> _openGuidedCamera() async {
-    final result = await Navigator.of(context).push<GuidedMeasureResult>(
-      MaterialPageRoute(builder: (_) => const GuidedMeasureScreen()),
-    );
-    if (result == null || !mounted) return;
-    setState(() {
-      _circCtrl.text = result.circumferenceCm.toStringAsFixed(1);
-      _heightCtrl.text = result.heightM.toStringAsFixed(2);
-      _method = MeasurementMethod.guided;
-      _photoPath = result.basePhotoPath ?? _photoPath;
-      if (result.lat != null) {
-        _lat = result.lat;
-        _lng = result.lng;
-      }
-    });
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text(
-            'Guided estimate applied — values are Estimated, verify with a tape.'),
-      ),
-    );
-  }
-
   Future<void> _captureGps() async {
     try {
       var perm = await Geolocator.checkPermission();
@@ -99,9 +76,9 @@ class _MeasureTreeScreenState extends ConsumerState<MeasureTreeScreen> {
       });
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('GPS unavailable: $e')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('GPS unavailable: $e')));
       }
     }
   }
@@ -112,12 +89,21 @@ class _MeasureTreeScreenState extends ConsumerState<MeasureTreeScreen> {
         source: ImageSource.camera,
         imageQuality: 80,
       );
-      if (file != null) setState(() => _photoPath = file.path);
+      if (file != null) {
+        setState(() {
+          _photoPath = file.path;
+          _photoFile = file;
+          _measuredAt = DateTime.now();
+        });
+        if (_lat == null || _lng == null) {
+          await _captureGps();
+        }
+      }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Camera unavailable: $e')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Camera unavailable: $e')));
       }
     }
   }
@@ -141,19 +127,58 @@ class _MeasureTreeScreenState extends ConsumerState<MeasureTreeScreen> {
     final userId = ref.read(sessionProvider).value?.user?.id ?? 'local_user';
     setState(() => _saving = true);
     try {
-      await ref.read(repositoryProvider).addMeasurement(
+      // Upload the mandatory photo first; if the upload fails we still keep the
+      // local path so the reading can be saved offline.
+      var photoUrl = _photoPath;
+      final session = ref.read(sessionProvider).value;
+      final societyId = session?.society?.id;
+      if (societyId != null && _photoFile != null) {
+        try {
+          final bytes = await _photoFile!.readAsBytes();
+          final uploaded = await ref
+              .read(syncServiceProvider)
+              .uploadMeasurementPhoto(
+                societyId: societyId,
+                treeId: widget.treeId,
+                bytes: bytes,
+                fileName: _photoFile!.name,
+              );
+          if (uploaded != null) photoUrl = uploaded;
+        } catch (e) {
+          debugPrint('[measure] photo upload failed: $e');
+        }
+      }
+
+      await ref
+          .read(repositoryProvider)
+          .addMeasurement(
             treeId: widget.treeId,
             measuredAt: _measuredAt,
             circumferenceCm: circumferenceCm,
             heightM: heightM,
             method: _method,
-            photoUrl: _photoPath,
+            photoUrl: photoUrl,
             lat: _lat,
             lng: _lng,
             createdBy: userId,
+            requirePhoto: true,
           );
+      if (societyId != null) {
+        try {
+          await ref.read(syncServiceProvider).syncAll(societyId: societyId);
+        } catch (e) {
+          // Keep the pending row in the local cache for the next sync.
+          debugPrint('[measure] cloud sync deferred: $e');
+        }
+      }
       ref.read(refreshCounterProvider.notifier).bump();
       if (mounted) context.pop();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not save measurement: $e')),
+        );
+      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -164,6 +189,8 @@ class _MeasureTreeScreenState extends ConsumerState<MeasureTreeScreen> {
     final treeAsync = ref.watch(treeSummaryProvider(widget.treeId));
     final speciesAsync = ref.watch(speciesListProvider);
     final paramsAsync = ref.watch(carbonParametersProvider);
+    final session = ref.watch(sessionProvider).value;
+    final isStaff = session?.role.canVerifyTrees ?? false;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Measure Tree')),
@@ -199,10 +226,10 @@ class _MeasureTreeScreenState extends ConsumerState<MeasureTreeScreen> {
           if (validation.canSave && circ != null && height != null) {
             preview = CarbonCalculator(parameters: params)
                 .calculateFromCircumference(
-              circumferenceCm: circ,
-              heightM: height,
-              woodDensityGPerCm3: species?.woodDensity,
-            );
+                  circumferenceCm: circ,
+                  heightM: height,
+                  woodDensityGPerCm3: species?.woodDensity,
+                );
           }
 
           return ListView(
@@ -232,7 +259,7 @@ class _MeasureTreeScreenState extends ConsumerState<MeasureTreeScreen> {
                           decimal: true,
                         ),
                         decoration: const InputDecoration(
-                          labelText: 'Circumference at 1.3 m (cm) *',
+                          labelText: 'Girth / circumference at 1.3 m (cm) *',
                           hintText: 'e.g. 94.25',
                           prefixIcon: Icon(Icons.straighten),
                         ),
@@ -246,8 +273,8 @@ class _MeasureTreeScreenState extends ConsumerState<MeasureTreeScreen> {
                               controller: _heightCtrl,
                               keyboardType:
                                   const TextInputType.numberWithOptions(
-                                decimal: true,
-                              ),
+                                    decimal: true,
+                                  ),
                               decoration: const InputDecoration(
                                 labelText: 'Tree Height (m) *',
                                 hintText: 'e.g. 12.0',
@@ -271,19 +298,19 @@ class _MeasureTreeScreenState extends ConsumerState<MeasureTreeScreen> {
                           labelText: 'Measurement Method',
                           prefixIcon: Icon(Icons.build_outlined),
                         ),
-                        items: [
-                          MeasurementMethod.tape,
-                          MeasurementMethod.manual,
-                          MeasurementMethod.angle,
-                          MeasurementMethod.guided,
-                        ]
-                            .map(
-                              (m) => DropdownMenuItem(
-                                value: m,
-                                child: Text(m.label),
-                              ),
-                            )
-                            .toList(),
+                        items:
+                            const [
+                                  MeasurementMethod.tape,
+                                  MeasurementMethod.manual,
+                                  MeasurementMethod.angle,
+                                ]
+                                .map(
+                                  (m) => DropdownMenuItem(
+                                    value: m,
+                                    child: Text(m.label),
+                                  ),
+                                )
+                                .toList(),
                         onChanged: (v) {
                           if (v != null) setState(() => _method = v);
                         },
@@ -296,24 +323,41 @@ class _MeasureTreeScreenState extends ConsumerState<MeasureTreeScreen> {
                           OutlinedButton.icon(
                             onPressed: _pickDate,
                             icon: const Icon(Icons.event),
-                            label: Text('Date: ${AppFormatters.date(_measuredAt)}'),
+                            label: Text(
+                              'Date: ${AppFormatters.date(_measuredAt)}',
+                            ),
                           ),
                           OutlinedButton.icon(
                             onPressed: _pickPhoto,
                             icon: const Icon(Icons.camera_alt_outlined),
-                            label: Text(_photoPath == null ? 'Add Photo' : 'Photo Added'),
+                            label: Text(
+                              _photoPath == null
+                                  ? 'Add Photo (required)'
+                                  : 'Photo Added',
+                            ),
                           ),
                           OutlinedButton.icon(
                             onPressed: _captureGps,
                             icon: const Icon(Icons.my_location),
-                            label: Text(_lat == null ? 'Tag GPS' : 'GPS Tagged'),
-                          ),
-                          OutlinedButton.icon(
-                            onPressed: _openGuidedCamera,
-                            icon: const Icon(Icons.videocam_outlined),
-                            label: const Text('Guided Camera'),
+                            label: Text(
+                              _lat == null ? 'Tag GPS' : 'GPS Tagged',
+                            ),
                           ),
                         ],
+                      ),
+                      if (_photoPath == null) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          'A photo is mandatory for every measurement.',
+                          style: TextStyle(color: Colors.red.shade700),
+                        ),
+                      ],
+                      const SizedBox(height: 8),
+                      Text(
+                        isStaff
+                            ? 'Officer measurement: approved immediately unless a value dropped versus the last approved reading.'
+                            : 'Your reading is submitted for Environmental Officer approval. Pending readings do not affect totals.',
+                        style: Theme.of(context).textTheme.bodySmall,
                       ),
                     ],
                   ),
@@ -351,16 +395,20 @@ class _MeasureTreeScreenState extends ConsumerState<MeasureTreeScreen> {
                       children: [
                         Text(
                           'Live Result Preview',
-                          style:
-                              Theme.of(context).textTheme.titleMedium?.copyWith(
-                                    fontWeight: FontWeight.bold,
-                                    color: AppTheme.accentOf(context),
-                                  ),
+                          style: Theme.of(context).textTheme.titleMedium
+                              ?.copyWith(
+                                fontWeight: FontWeight.bold,
+                                color: AppTheme.accentOf(context),
+                              ),
                         ),
                         const SizedBox(height: 8),
                         Text('DBH: ${AppFormatters.cm(preview.dbhCm)}'),
-                        Text('AGB: ${AppFormatters.kg(preview.agbKg)} • Roots: ${AppFormatters.kg(preview.bgbKg)}'),
-                        Text('Total Biomass: ${AppFormatters.kg(preview.totalBiomassKg)}'),
+                        Text(
+                          'AGB: ${AppFormatters.kg(preview.agbKg)} • Roots: ${AppFormatters.kg(preview.bgbKg)}',
+                        ),
+                        Text(
+                          'Total Biomass: ${AppFormatters.kg(preview.totalBiomassKg)}',
+                        ),
                         Text('Carbon: ${AppFormatters.kg(preview.carbonKg)}'),
                         const SizedBox(height: 4),
                         Text(
@@ -384,8 +432,10 @@ class _MeasureTreeScreenState extends ConsumerState<MeasureTreeScreen> {
               ],
               const SizedBox(height: 16),
               ElevatedButton.icon(
-                onPressed: (!_saving &&
+                onPressed:
+                    (!_saving &&
                         validation.canSave &&
+                        _photoPath != null &&
                         circ != null &&
                         height != null)
                     ? () => _save(circumferenceCm: circ, heightM: height)
@@ -477,8 +527,9 @@ class _HeightAngleDialogState extends State<_HeightAngleDialog> {
             const SizedBox(height: 12),
             TextField(
               controller: _distanceCtrl,
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
               decoration: const InputDecoration(
                 labelText: 'Distance to tree (m)',
               ),
@@ -487,18 +538,18 @@ class _HeightAngleDialogState extends State<_HeightAngleDialog> {
             const SizedBox(height: 10),
             TextField(
               controller: _eyeHeightCtrl,
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
-              decoration: const InputDecoration(
-                labelText: 'Eye height (m)',
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
               ),
+              decoration: const InputDecoration(labelText: 'Eye height (m)'),
               onChanged: (_) => setState(() {}),
             ),
             const SizedBox(height: 10),
             TextField(
               controller: _angleCtrl,
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
               decoration: const InputDecoration(
                 labelText: 'Elevation angle θ (degrees)',
               ),
@@ -517,9 +568,9 @@ class _HeightAngleDialogState extends State<_HeightAngleDialog> {
             Text(
               'Estimated Height: ${_computedHeight.toStringAsFixed(2)} m',
               style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.bold,
-                    color: AppTheme.accentOf(context),
-                  ),
+                fontWeight: FontWeight.bold,
+                color: AppTheme.accentOf(context),
+              ),
             ),
           ],
         ),

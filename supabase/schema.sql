@@ -27,6 +27,8 @@ create table if not exists public.societies (
   id uuid primary key default gen_random_uuid(),
   name text not null,
   city text not null,
+  region text not null default '',
+  district text not null default '',
   country text not null default 'Pakistan',
   invite_code text not null unique,
   status text not null default 'approved' check (status in ('pending', 'approved', 'suspended')),
@@ -35,7 +37,9 @@ create table if not exists public.societies (
 );
 
 alter table public.societies
-  add column if not exists status text not null default 'approved';
+  add column if not exists status text not null default 'approved',
+  add column if not exists region text not null default '',
+  add column if not exists district text not null default '';
 
 create table if not exists public.users (
   id uuid primary key references auth.users(id) on delete cascade,
@@ -230,6 +234,10 @@ create table if not exists public.tree_requests (
   updated_at timestamptz not null default now()
 );
 
+alter table public.trees
+  add column if not exists source_request_id uuid
+    references public.tree_requests(id) on delete set null;
+
 create table if not exists public.tree_inspections (
   id uuid primary key default gen_random_uuid(),
   tree_id uuid not null references public.trees(id) on delete cascade,
@@ -264,8 +272,10 @@ create table if not exists public.measurements (
   co2e_kg double precision not null,
   formula_version text not null,
   params_json jsonb not null default '{}'::jsonb,
-  flag text not null default 'none' check (flag in ('none', 'flagged', 'rejected')),
+  flag text not null default 'none' check (flag in ('none', 'pending', 'flagged', 'rejected')),
   flag_reason text,
+  status text not null default 'approved' check (status in ('pending', 'approved', 'rejected')),
+  submitted_by uuid references public.users(id) on delete set null,
   verified_by uuid references public.users(id) on delete set null,
   created_by uuid references public.users(id) on delete set null,
   created_at timestamptz not null default now(),
@@ -274,6 +284,77 @@ create table if not exists public.measurements (
 
 alter table public.measurements
   add column if not exists verified_by uuid references public.users(id) on delete set null;
+
+-- Per-tree credit ledger: each issuance remembers the cumulative approved
+-- CO2e, so later readings can only credit growth above the highest value.
+create table if not exists public.tree_credit_ledger (
+  id uuid primary key default gen_random_uuid(),
+  tree_id uuid not null references public.trees(id) on delete cascade,
+  society_id uuid references public.societies(id) on delete set null,
+  measurement_id uuid references public.measurements(id) on delete set null,
+  credited_co2e_kg double precision not null check (credited_co2e_kg >= 0),
+  cumulative_co2e_kg double precision not null check (cumulative_co2e_kg >= 0),
+  issued_by uuid references public.users(id) on delete set null,
+  notes text not null default '',
+  issued_at timestamptz not null default now(),
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_tree_credit_ledger_tree
+  on public.tree_credit_ledger(tree_id, cumulative_co2e_kg desc);
+
+-- Enforce non-decreasing, exact growth at the database level.
+create or replace function public.enforce_tree_credit_ledger_increase()
+returns trigger
+language plpgsql
+as $$
+declare
+  v_prev double precision;
+begin
+  select coalesce(max(cumulative_co2e_kg), 0)
+    into v_prev
+  from public.tree_credit_ledger
+  where tree_id = new.tree_id
+    and id <> new.id;
+
+  if new.cumulative_co2e_kg < v_prev then
+    raise exception
+      'Credit ledger is non-decreasing: highest credited CO2e is % kg.', v_prev;
+  end if;
+
+  if abs(new.credited_co2e_kg - (new.cumulative_co2e_kg - v_prev)) > 0.000001 then
+    raise exception
+      'Credited CO2e must equal growth above the highest credited value (% kg).',
+      v_prev;
+  end if;
+
+  return new;
+end $$;
+
+create trigger trg_tree_credit_ledger_increase
+before insert on public.tree_credit_ledger
+for each row execute function public.enforce_tree_credit_ledger_increase();
+
+create or replace function public.prevent_tree_credit_ledger_edit()
+returns trigger
+language plpgsql
+as $$
+begin
+  if new.tree_id is distinct from old.tree_id
+     or new.credited_co2e_kg is distinct from old.credited_co2e_kg
+     or new.cumulative_co2e_kg is distinct from old.cumulative_co2e_kg
+     or new.measurement_id is distinct from old.measurement_id
+     or new.issued_by is distinct from old.issued_by
+     or new.issued_at is distinct from old.issued_at
+  then
+    raise exception 'Credit ledger rows are immutable.';
+  end if;
+  return new;
+end $$;
+
+create trigger trg_tree_credit_ledger_immutable
+before update on public.tree_credit_ledger
+for each row execute function public.prevent_tree_credit_ledger_edit();
 
 create table if not exists public.carbon_calculations (
   id uuid primary key default gen_random_uuid(),
@@ -298,6 +379,8 @@ create table if not exists public.plantation_campaigns (
   area_id uuid references public.society_areas(id) on delete set null,
   title text not null,
   description text not null default '',
+  photo_url text,
+  location_text text not null default '',
   target_trees integer not null default 50,
   planted_trees integer not null default 0,
   start_date timestamptz not null,
@@ -410,7 +493,7 @@ create table if not exists public.marketplace_listings (
   available_credits double precision not null check (available_credits >= 0),
   price_per_credit_usd double precision not null check (price_per_credit_usd > 0),
   currency text not null default 'USD',
-  status text not null default 'active' check (status in ('active', 'paused', 'sold_out', 'closed')),
+  status text not null default 'active' check (status in ('active', 'paused', 'sold_out', 'closed', 'frozen', 'removed')),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
@@ -563,6 +646,9 @@ create index if not exists idx_society_areas_society on public.society_areas(soc
 create index if not exists idx_trees_house on public.trees(house_id);
 create index if not exists idx_trees_society_status on public.trees(society_id, status, verification_status);
 create index if not exists idx_tree_requests_society_status on public.tree_requests(society_id, status);
+create unique index if not exists idx_trees_one_verified_tree_per_request
+  on public.trees (source_request_id)
+  where source_request_id is not null;
 create index if not exists idx_tree_inspections_tree on public.tree_inspections(tree_id, inspected_at desc);
 create index if not exists idx_measurements_tree_measured_at on public.measurements(tree_id, measured_at desc);
 create index if not exists idx_carbon_calc_society on public.carbon_calculations(society_id, calculated_at desc);
@@ -825,7 +911,7 @@ begin
     where coalesce(t.society_id, h.society_id) = p_society_id
       and t.deleted_at is null
       and t.status = 'alive'
-      and m.flag = 'none'
+      and m.status = 'approved'
     order by m.tree_id, m.measured_at desc
   )
   select
@@ -1970,13 +2056,35 @@ create policy "measurements_insert" on public.measurements
   with check (
     public.current_user_is_active()
     and (
-      (exists (select 1 from public.trees t where t.id = tree_id and t.house_id is not null and public.is_house_member(t.house_id)) and verified_by is null)
-      or exists (
-        select 1 from public.trees t
-        left join public.houses h on h.id = t.house_id
-        where t.id = tree_id
-          and coalesce(t.society_id, h.society_id) = public.current_user_society_id()
-          and public.current_user_role() in ('society_admin', 'environmental_officer')
+      (
+        exists (
+          select 1 from public.trees t
+          where t.id = tree_id
+            and t.house_id is not null
+            and public.is_house_member(t.house_id)
+        )
+        and status = 'pending'
+        and verified_by is null
+        and created_by = auth.uid()
+        and submitted_by = auth.uid()
+        and photo_url is not null
+        and length(btrim(photo_url)) > 0
+      )
+      or (
+        exists (
+          select 1 from public.trees t
+          left join public.houses h on h.id = t.house_id
+          where t.id = tree_id
+            and coalesce(t.society_id, h.society_id) = public.current_user_society_id()
+            and public.current_user_role() in ('society_admin', 'environmental_officer')
+        )
+        and created_by = auth.uid()
+        and submitted_by = auth.uid()
+        and (
+          (status = 'approved' and verified_by is not null)
+          or status = 'pending'
+          or status = 'rejected'
+        )
       )
       or public.current_user_role() = 'super_admin'
     )
@@ -1994,6 +2102,47 @@ create policy "measurements_flag_update" on public.measurements
         and public.current_user_role() in ('society_admin', 'environmental_officer')
     )
     or public.current_user_role() = 'super_admin'
+  );
+
+-- Per-tree credit ledger policies
+alter table public.tree_credit_ledger enable row level security;
+
+create policy "tree_credit_ledger_select" on public.tree_credit_ledger
+  for select to authenticated
+  using (
+    public.current_user_role() = 'super_admin'
+    or exists (
+      select 1 from public.trees t
+      left join public.houses h on h.id = t.house_id
+      where t.id = tree_id
+        and (
+          public.is_house_member(t.house_id)
+          or coalesce(t.society_id, h.society_id) = public.current_user_society_id()
+        )
+    )
+  );
+
+create policy "tree_credit_ledger_write" on public.tree_credit_ledger
+  for all to authenticated
+  using (
+    public.current_user_role() = 'super_admin'
+    or exists (
+      select 1 from public.trees t
+      left join public.houses h on h.id = t.house_id
+      where t.id = tree_id
+        and coalesce(t.society_id, h.society_id) = public.current_user_society_id()
+        and public.current_user_role() in ('society_admin', 'environmental_officer')
+    )
+  )
+  with check (
+    public.current_user_role() = 'super_admin'
+    or exists (
+      select 1 from public.trees t
+      left join public.houses h on h.id = t.house_id
+      where t.id = tree_id
+        and coalesce(t.society_id, h.society_id) = public.current_user_society_id()
+        and public.current_user_role() in ('society_admin', 'environmental_officer')
+    )
   );
 
 create policy "carbon_calculations_select" on public.carbon_calculations
@@ -2218,4 +2367,42 @@ alter default privileges in schema public
   grant all on tables to service_role;
 alter default privileges in schema public
   grant usage, select on sequences to authenticated, service_role;
+
+-- Signup username checks expose availability only, never the matching account.
+create or replace function public.is_username_available(p_username text)
+returns boolean
+language sql stable security definer set search_path = public
+as $$
+  select trim(coalesce(p_username, '')) ~ '^[A-Za-z0-9._]{3,30}$'
+    and not exists (
+      select 1 from public.users u
+      where lower(u.username) = lower(trim(p_username))
+        and (auth.uid() is null or u.id <> auth.uid())
+    );
+$$;
+revoke all on function public.is_username_available(text) from public;
+grant execute on function public.is_username_available(text) to anon, authenticated;
+
+-- OAuth users can set their username while completing initial registration.
+create or replace function public.set_registration_username(p_username text)
+returns void
+language plpgsql security definer set search_path = public
+as $$
+begin
+  if auth.uid() is null then raise exception 'Not authenticated'; end if;
+  if trim(coalesce(p_username, '')) !~ '^[A-Za-z0-9._]{3,30}$' then
+    raise exception 'Invalid username';
+  end if;
+  if exists (
+    select 1 from public.users u
+    where lower(u.username) = lower(trim(p_username)) and u.id <> auth.uid()
+  ) then raise exception 'That username is already taken'; end if;
+  update public.users
+    set username = trim(p_username), updated_at = now()
+    where id = auth.uid() and registration_completed = false;
+  if not found then raise exception 'Registration is already complete'; end if;
+end;
+$$;
+revoke all on function public.set_registration_username(text) from public;
+grant execute on function public.set_registration_username(text) to authenticated;
 

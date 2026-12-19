@@ -7,6 +7,7 @@ import '../../domain/models/carbon_calculation.dart';
 import '../../domain/models/domain_enums.dart';
 import '../../domain/models/seed_species.dart';
 import '../admin/super_admin_dashboard_screen.dart';
+import '../auth/sign_out_confirmation.dart';
 import '../calculator/calculator_screen.dart';
 import '../dashboard/society_dashboard_screen.dart';
 import '../emissions/emissions_and_projects_screen.dart';
@@ -35,6 +36,27 @@ class _NavDestinationItem {
   final IconData selectedIcon;
   final Widget page;
   final int badgeCount;
+
+  String get compactLabel => switch (id) {
+    'primary' => switch (label) {
+      'Platform Console' => 'Admin',
+      'Pool Overview' => 'Pool',
+      'Field Verification' => 'Verify',
+      'Group / Estate' => 'Group',
+      'Marketplace' => 'Market',
+      _ => 'Home',
+    },
+    'houses' => 'Houses',
+    'workflows' => 'Requests',
+    'campaigns' => 'Campaigns',
+    'calculator' => 'Calc',
+    'notifications' => 'Alerts',
+    'settings' => 'Settings',
+    'projects' || 'emissions' => 'Projects',
+    'marketplace' => 'Market',
+    'dashboard' => 'Stats',
+    _ => label.split(' ').first,
+  };
 }
 
 /// Responsive role-based navigation shell for Desktop/Tablet Sidebar and
@@ -58,10 +80,7 @@ class _MainShellState extends ConsumerState<MainShell> {
   }) {
     final calcPage = Scaffold(
       appBar: AppBar(title: Text(l10n.t('calculator'))),
-      body: CalculatorScreen(
-        speciesOptions: mappedSpecies,
-        parameters: params,
-      ),
+      body: CalculatorScreen(speciesOptions: mappedSpecies, parameters: params),
     );
 
     final calculatorItem = _NavDestinationItem(
@@ -274,14 +293,62 @@ class _MainShellState extends ConsumerState<MainShell> {
 
   @override
   Widget build(BuildContext context) {
+    // Keeps local data live for every role (Realtime + foreground refresh).
+    ref.watch(realtimeSyncProvider);
     final l10n = AppLocalizations.of(context);
     final session = ref.watch(sessionProvider).value;
     final role = session?.role ?? UserRole.resident;
+    final maintenance = ref.watch(maintenanceModeProvider).value;
+    if (maintenance != null &&
+        maintenance.enabled &&
+        role != UserRole.superAdmin) {
+      return Scaffold(
+        body: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: Card(
+              margin: const EdgeInsets.all(24),
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(
+                      Icons.construction,
+                      size: 56,
+                      color: Colors.orange,
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      'Platform Maintenance Mode',
+                      style: Theme.of(context).textTheme.headlineSmall,
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      maintenance.message.isNotEmpty
+                          ? maintenance.message
+                          : 'The platform is currently undergoing scheduled maintenance. Please check back shortly.',
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 20),
+                    FilledButton.icon(
+                      onPressed: () => showSignOutConfirmation(context, ref),
+                      icon: const Icon(Icons.logout),
+                      label: const Text('Sign Out'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     final speciesList = ref.watch(speciesListProvider).value;
     final growthRates = ref.watch(growthRateMapProvider).value ?? const {};
     final params = ref.watch(carbonParametersProvider).value;
-    final unreadCount =
-        ref.watch(unreadNotificationsCountProvider).value ?? 0;
+    final unreadCount = ref.watch(unreadNotificationsCountProvider).value ?? 0;
     final themeMode = ref.watch(themeModeProvider);
 
     final mappedSpecies = speciesList
@@ -313,8 +380,7 @@ class _MainShellState extends ConsumerState<MainShell> {
 
     final bottomBarCount = items.length <= 4 ? items.length : 4;
     final bottomItems = items.take(bottomBarCount).toList();
-    final bottomIndex =
-        activeIndex < bottomItems.length ? activeIndex : 0;
+    final bottomIndex = activeIndex < bottomItems.length ? activeIndex : 0;
 
     Widget buildSidebar({bool inDrawer = false}) {
       return Container(
@@ -365,53 +431,63 @@ class _MainShellState extends ConsumerState<MainShell> {
                   itemBuilder: (ctx, i) {
                     final item = items[i];
                     final selected = i == activeIndex;
-                    return ListTile(
-                      selected: selected,
-                      selectedTileColor: Theme.of(context)
-                          .colorScheme
-                          .primaryContainer
-                          .withValues(alpha: 0.45),
-                      leading: Icon(selected ? item.selectedIcon : item.icon),
-                      title: Text(item.label),
-                      trailing: item.badgeCount > 0
-                          ? CircleAvatar(
-                              radius: 11,
-                              backgroundColor: Colors.redAccent,
-                              child: Text(
-                                '${item.badgeCount}',
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 11,
+                    return Material(
+                      color: Colors.transparent,
+                      child: ListTile(
+                        selected: selected,
+                        selectedTileColor: Theme.of(
+                          context,
+                        ).colorScheme.primaryContainer.withValues(alpha: 0.45),
+                        leading: Icon(selected ? item.selectedIcon : item.icon),
+                        title: Text(item.label),
+                        trailing: item.badgeCount > 0
+                            ? CircleAvatar(
+                                radius: 11,
+                                backgroundColor: Colors.redAccent,
+                                child: Text(
+                                  '${item.badgeCount}',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 11,
+                                  ),
                                 ),
-                              ),
-                            )
-                          : null,
-                      onTap: () {
-                        setState(() => _selectedId = item.id);
-                        if (inDrawer) Navigator.pop(ctx);
-                      },
+                              )
+                            : null,
+                        onTap: () {
+                          setState(() => _selectedId = item.id);
+                          ref.read(refreshCounterProvider.notifier).bump();
+                          if (inDrawer) Navigator.pop(ctx);
+                        },
+                      ),
                     );
                   },
                 ),
               ),
               const Divider(height: 1),
-              ListTile(
-                dense: true,
-                leading: Icon(
-                  themeMode == ThemeMode.dark
-                      ? Icons.dark_mode
-                      : Icons.light_mode,
+              Material(
+                color: Colors.transparent,
+                child: ListTile(
+                  dense: true,
+                  leading: Icon(
+                    themeMode == ThemeMode.dark
+                        ? Icons.dark_mode
+                        : Icons.light_mode,
+                  ),
+                  title: Text(
+                    themeMode == ThemeMode.dark
+                        ? 'Dark Theme'
+                        : 'Light / Auto Theme',
+                  ),
+                  onTap: () {
+                    ref
+                        .read(themeModeProvider.notifier)
+                        .setThemeMode(
+                          themeMode == ThemeMode.dark
+                              ? ThemeMode.light
+                              : ThemeMode.dark,
+                        );
+                  },
                 ),
-                title: Text(
-                  themeMode == ThemeMode.dark ? 'Dark Theme' : 'Light / Auto Theme',
-                ),
-                onTap: () {
-                  ref.read(themeModeProvider.notifier).setThemeMode(
-                        themeMode == ThemeMode.dark
-                            ? ThemeMode.light
-                            : ThemeMode.dark,
-                      );
-                },
               ),
             ],
           ),
@@ -419,18 +495,28 @@ class _MainShellState extends ConsumerState<MainShell> {
       );
     }
 
+    final pages = IndexedStack(
+      index: activeIndex,
+      children: items.map((e) => e.page).toList(),
+    );
+    // Pull-to-refresh backup on every destination: bumps the shared refresh
+    // counter, which refetches every watching provider (and the pages' own
+    // RefreshIndicators still work where present).
+    Widget refreshable(Widget child) => RefreshIndicator(
+      onRefresh: () async {
+        ref.read(refreshCounterProvider.notifier).bump();
+        await Future<void>.delayed(const Duration(milliseconds: 400));
+      },
+      child: child,
+    );
+
     if (isWide) {
       return Scaffold(
         body: Row(
           children: [
             buildSidebar(),
             const VerticalDivider(width: 1),
-            Expanded(
-              child: IndexedStack(
-                index: activeIndex,
-                children: items.map((e) => e.page).toList(),
-              ),
-            ),
+            Expanded(child: refreshable(pages)),
           ],
         ),
       );
@@ -453,20 +539,20 @@ class _MainShellState extends ConsumerState<MainShell> {
             ),
         ],
       ),
-      body: IndexedStack(
-        index: activeIndex,
-        children: items.map((e) => e.page).toList(),
-      ),
+      body: refreshable(pages),
       bottomNavigationBar: NavigationBar(
         selectedIndex: bottomIndex,
-        onDestinationSelected: (i) =>
-            setState(() => _selectedId = bottomItems[i].id),
+        labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+        onDestinationSelected: (i) {
+          setState(() => _selectedId = bottomItems[i].id);
+          ref.read(refreshCounterProvider.notifier).bump();
+        },
         destinations: bottomItems
             .map(
               (item) => NavigationDestination(
                 icon: Icon(item.icon),
                 selectedIcon: Icon(item.selectedIcon),
-                label: item.label,
+                label: item.compactLabel,
               ),
             )
             .toList(),

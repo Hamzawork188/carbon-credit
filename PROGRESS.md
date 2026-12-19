@@ -1,0 +1,80 @@
+# Progress Log
+
+- [x] **Task 1: Permissions (App + Server/DB)**
+  - Restricted tree/measurement verification and official measurements strictly to `environmental_officer`.
+  - Removed officer's ability to submit, edit, or resubmit tree/house submissions (`AuthorizationService`, `carbon_repository`, `carbon_repository_workflows`, `tree_detail_screen`).
+  - Allowed `society_admin` (same society) and `super_admin` to verify buyer payments (`confirmPendingPurchase`, `marketplace_screen`).
+  - Added Superadmin per-society user filtering, password reset (`sendPasswordReset`), society blocking clarity, and platform maintenance mode (`setMaintenanceMode` + `MainShell` gate).
+  - Enforced no self-approval across house, tree request, measurement, and purchase reviews in both Dart and SQL (`supabase/migrations/20261216_task1_permissions_and_maintenance.sql`).
+  - Verified with `flutter analyze`.
+- [x] **Task 2: House Rejection & Edit/Resubmit Flow**
+  - Made rejection reason mandatory in UI (`society_dashboard_screen.dart`), repository, and DB trigger (`20261216_task2_house_rejection.sql`).
+  - Restricted rejection reason & "Edit & Resubmit" button to the house owner (`home_screen.dart`), allowing edits to all fields (`ownerName`, `unitType`, `houseNo`, `block`, `streetNo`, `propertyAddress`, `ownershipStatus`, `skipCnic`) and adding/updating photos (`Documents` table).
+  - Resubmission returns status to `pending` and records history in `audit_logs` (`resubmitHouseVerification`, `getEntityAuditHistory`).
+  - Enforced no trees/tree requests until house is approved in UI, repository, and DB triggers.
+- [x] **Task 3: Trees Linked to House, Mandatory Photo & Edit/Resubmit**
+  - Made tree photo mandatory in `add_edit_tree_screen.dart`, `carbon_repository_workflows.dart`, and DB (`20261216_task3_tree_requests.sql`).
+  - Added double-submission guards in UI (`_saving` check), repository, and DB trigger (same house + label).
+  - Updated `house_detail_screen.dart` to show photo, label, species name, measurements, estimated carbon, date, status, and officer remarks for both approved trees and tree requests.
+  - Added `resubmitTreeRequest` + `/house/:houseId/edit-request/:requestId` route + "Edit & Resubmit" button on rejected requests for owners.
+- [x] **Task 4: Officer Review Screen & History**
+  - Updated `_reviewDialog` in `areas_and_requests_screen.dart` to show society, house, owner & type, label, species, measurements, estimated carbon, zoomable photo (`InteractiveViewer`), and audit history.
+  - Enforced mandatory rejection reason in UI and repository, and hid `New Request` from officers.
+  - Fixed `CarbonAggregation.aggregateUnit` in `aggregation.dart` so ONLY `TreeVerificationStatus.verified` + `TreeStatus.alive` trees count toward carbon totals.
+- [x] **Task 5: Fix Errors (Email OTP, Buyer Purchase, Build/Runtime)**
+  - Verified Email OTP flow (`verifyEmailOtp`, `resendEmailOtp`, Gmail SMTP via Supabase Auth) and confirmed phone OTP is postponed and never blocks users.
+  - Fixed buyer purchase flow (`purchaseCredits`, `confirmPendingPurchase`, `marketplace_screen.dart`) so purchases start as `requested`, credits & inventory deduction happen ONLY after Admin verifies payment, and atomic checks + DB unique index/trigger (`20261216_task5_purchase_integrity.sql`) prevent double issuance.
+- [x] **Task 6: Security (No Secrets, Private Storage, File Checks, OTP Rate Limit, Audit Log)**
+  - Confirmed zero hardcoded secrets in `lib/`.
+  - Added 5 MB size check and JPEG/PNG/WEBP magic-byte + extension validation in `supabase_sync_service.dart`, plus private bucket limits in `20261216_task6_security_hardening.sql`.
+  - Added OTP send rate limiting (60s cooldown + max 5 per 15 minutes) in `app_providers.dart`.
+  - Added DB audit log triggers for house approvals/rejections/deletions, tree request approvals/rejections, purchase payment updates, and tree deletions.
+- [x] **Task 7: In-App Camera (GPS/Timestamp), Notifications, Re-measurement Growth History**
+  - Wired automatic GPS + timestamp capture on camera photo in `add_edit_tree_screen.dart` and `measure_tree_screen.dart` (alongside `guided_measure_screen.dart`).
+  - Verified notifications on house/tree/payment workflows and unread badge in `MainShell`.
+  - Updated `needsRemeasurement` in `carbon_repository.dart` to quarterly (90-day) cadence with carbon growth history chart and delta CO₂e in `tree_detail_screen.dart`.
+- [x] **Task 8: Live Updates (Realtime)**
+  - Root cause: no Supabase Realtime subscription existed; data refreshed only on login/actions.
+  - Added `SupabaseSyncService.subscribeToChanges` (one channel per user+society scope, postgres_changes with society/user filters + RLS), reconnect resubscribe sync, and `RealtimeSyncController` (debounced `syncAll`, app foreground resume refresh, session update, unsubscribe on logout/dispose).
+  - Added `refreshCounterProvider` watched by all `FutureProvider`s; `MainShell` watches realtime, bumps refresh on nav taps, and adds pull-to-refresh backup to every destination.
+  - Added `supabase/migrations/20261217_realtime_live_updates.sql` (realtime publication + replica identity for 19 tables, additive).
+  - Fixed `purchasesProvider` so society admins/officers see society purchases (buyer payment verification) via `getPurchasesForSociety`.
+  - Tests: `flutter analyze` clean, all 72 tests pass. Two-session device test is a manual step.
+- [x] **Task 9: Admin Controls**
+  - Added `HouseVerificationStatus.suspended` and `.removed`; `adminSetHouseStatus` requires reason, notifies owner, writes audit log, soft-deletes on remove, freezes active listings and flags already-sold credits without reversing balances.
+  - Admin dashboard house menu: Un-verify / Suspend / Remove / Restore with confirmation + reason dialog; aggregation ignores trees of non-approved houses.
+  - Added `adminRemoveCampaign` (soft cancel + reason + notify creator + audit), `adminRemoveListing` (freeze/remove + reason + notify admins + audit), and admin tree removal via `softDeleteTree` (reason required for society admins, notification, audit, listing freeze).
+  - Campaigns card, marketplace listing and tree detail expose admin remove actions.
+  - Added `supabase/migrations/20261219_campaign_fields.sql` (listing frozen/removed statuses, campaign photo/location columns).
+- [x] **Task 10: Tree Re-verification**
+  - Added Drift `TreeReverifications` table + schema v12 migration, SQL table with RLS + realtime publication (`20261218_admin_controls_and_reverification.sql`), sync push/pull.
+  - Admin "Reverify tree" request with reason from tree detail; officer "Re-verification" tab queue with review dialog (new photo mandatory, measurements, remarks, approve/reject); officer can also reverify directly from tree detail.
+  - Pending keeps last tree status; approval appends a new measurement only (no credit ledger row, no double carbon); history preserved in rows/measurements; owner notified + audit logged.
+  - Tested in `test/data/admin_and_reverification_test.dart`.
+- [x] **Task 11: Campaigns & Adoptions (completed gaps)**
+  - Campaign create form now includes photo URL, location, start/end dates, target; cards show photo/location/dates.
+  - Progress bar now counts only approved/active distinct adopted trees per campaign (`getApprovedAdoptionCounts`, `campaignApprovedCountsProvider`).
+  - One active/pending adopter per tree enforced in `adoptTree`; campaigns sync push/pull added to `SupabaseSyncService`; migration `20261219_campaign_fields.sql`.
+  - Adoption care log photo remains optional; periodic photo updates are recorded as `photo_update` care logs.
+- [x] **Task 12: Per-user Language, Tests & Cleanup**
+  - Locale saved per user (`app_locale_code_<userId>`), reloaded on sign-in via `LocaleNotifier.loadForUser`, applied instantly (RTL via Flutter `GlobalMaterialLocalizations` for `ur`).
+  - Fixed 3 pre-existing test failures by updating outdated fixtures to approved-tree/role rules. Added admin/reverification/campaign test. `flutter analyze` clean; `flutter test` 72/72 pass.
+  - Migrations added: `20261217_realtime_live_updates.sql`, `20261218_admin_controls_and_reverification.sql`, `20261219_campaign_fields.sql`; `supabase/schema.sql` updated for fresh installs.
+- [ ] **Task 13: Full English/Urdu Localization — PARTIAL / NOT DONE**
+  - Done: per-user persistence, instant switch, RTL support, ~30 existing keys translated.
+  - Not done: most screen labels/dialogs/errors/notifications/statuses remain hardcoded English; no complete Urdu translation pass across all screens, emails or new dialogs. Needs a dedicated follow-up pass.
+- [ ] **Task 14: Full Admin-First UI Redesign & Search/Filter/Detail Sections — PARTIAL / NOT DONE**
+  - Done: admin house controls, reverification queue, campaign/listing/tree removal, pull-to-refresh, loading/error states on new views.
+  - Not done: full design-system pass and dedicated admin sections (Houses, Trees, Reverification, Campaigns, Users, Payments) each with search, filters and detail view were not rebuilt; existing screens were enhanced in place.
+- [x] **Task 15: Regression — Admin logs in but sees no data**
+  - Root causes fixed:
+    1. `syncAll` used a raw `Future.wait`, so one failing pull (e.g. a column/table not yet migrated on the remote) aborted the whole sync and left the cache empty. Every pull now runs through `_safePull`, which logs and continues.
+    2. `_pullHouses`, `_pullTrees` and `_pullMeasurementsForSociety` now retry with a pre-migration column list when the remote project is missing newer columns (previously `_fetchRows` silently returned `[]`, which hid all houses/trees/measurements). `_pullCampaigns` fallback now actually triggers (`throwOnError`).
+    3. `createHouse` no longer forces `pending` merely because `linkCreator` is true; only roles that cannot approve houses are forced pending. Staff-created approved units stay approved.
+    4. `getSocietySummary` lists all non-deleted houses (pending/suspended included) while carbon still only counts approved houses with verified trees; unverified public trees are also excluded from society totals. This removes the "empty dashboard" look for societies with no approved units yet.
+  - `RealtimeSyncController` clears the society scope on logout and only changes scope when the user/society key actually changes.
+  - `flutter analyze` clean; full `flutter test` 72/72 pass, plus targeted admin/reverification/aggregation/measurement runs pass.
+- Notes / Manual steps:
+  - Apply the three new SQL migrations to the remote Supabase project before testing realtime/reverification/campaign photos.
+  - If an admin still sees empty lists, check the browser/app console for `[sync] pull ... failed` lines; the app now continues with local data instead of hiding everything.
+  - Run two-session manual checks (resident↔admin, admin↔resident, officer trees, buyer payments) and role/language walkthrough on devices; unit/widget tests were run locally, not device E2E.

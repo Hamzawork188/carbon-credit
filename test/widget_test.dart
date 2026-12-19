@@ -10,17 +10,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
-  testWidgets('TreeCarbonApp renders cloud-only LoginScreen',
-      (WidgetTester tester) async {
+  testWidgets('TreeCarbonApp renders cloud-only LoginScreen', (
+    WidgetTester tester,
+  ) async {
     SharedPreferences.setMockInitialValues({});
     final db = AppDatabase(NativeDatabase.memory());
     addTearDown(() => db.close());
 
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [
-          databaseProvider.overrideWithValue(db),
-        ],
+        overrides: [databaseProvider.overrideWithValue(db)],
         child: const TreeCarbonApp(),
       ),
     );
@@ -28,13 +27,14 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Tree Carbon Capture'), findsOneWidget);
-    expect(find.text('Sign Up / Sign In'), findsOneWidget);
+    expect(find.text('Welcome back'), findsOneWidget);
     expect(find.text('Offline'), findsNothing);
     expect(find.textContaining('demo accounts'), findsNothing);
   });
 
-  testWidgets('Authenticated Pool Admin routes directly to Pool Overview',
-      (WidgetTester tester) async {
+  testWidgets('Authenticated Pool Admin routes directly to Pool Overview', (
+    WidgetTester tester,
+  ) async {
     final db = AppDatabase(NativeDatabase.memory());
     addTearDown(() => db.close());
 
@@ -78,9 +78,7 @@ void main() {
 
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [
-          databaseProvider.overrideWithValue(db),
-        ],
+        overrides: [databaseProvider.overrideWithValue(db)],
         child: const TreeCarbonApp(),
       ),
     );
@@ -88,6 +86,9 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Pool Overview'), findsWidgets);
+    expect(find.text('Pool'), findsOneWidget);
+    expect(find.text('Alerts'), findsOneWidget);
+    expect(find.text('Settings'), findsOneWidget);
     expect(find.text('National Urban Pool'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('Green Estate'),

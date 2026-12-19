@@ -149,22 +149,13 @@ class _MarketplaceScreenState extends ConsumerState<MarketplaceScreen>
                         simulatedOutcome: simPayment,
                       );
                       debugPrint('[marketplace] purchase returned ${purchase.invoiceNumber}');
-                      if (retireNow &&
-                          simPayment == SimulatedPaymentOutcome.success) {
-                        await repo.retirePurchasedCredits(
-                          purchaseId: purchase.id,
-                          buyerId: session.user!.id,
-                          beneficiary: beneficiaryCtrl.text,
-                          reason: reasonCtrl.text,
-                        );
-                      }
                       ref.read(refreshCounterProvider.notifier).bump();
                       if (ctx.mounted) Navigator.pop(ctx);
                       if (mounted) {
                         ScaffoldMessenger.of(context).showSnackBar(
                           SnackBar(
                             content: Text(
-                              'Order ${purchase.invoiceNumber}: Paid',
+                              'Order ${purchase.invoiceNumber} submitted. Credits will be issued once Admin verifies payment.',
                             ),
                           ),
                         );
@@ -299,6 +290,82 @@ class _MarketplaceScreenState extends ConsumerState<MarketplaceScreen>
     );
   }
 
+  Future<void> _adminRemoveListing(MarketplaceListing listing) async {
+    final ctrl = TextEditingController();
+    var freezeOnly = false;
+    try {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setLocal) => AlertDialog(
+            title: const Text('Remove listing?'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  'Credits already sold are never reversed. '
+                  'This action is logged and the society admins are notified.',
+                ),
+                const SizedBox(height: 8),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: freezeOnly,
+                  title: const Text('Freeze only (keep for later review)'),
+                  onChanged: (v) => setLocal(() => freezeOnly = v ?? false),
+                ),
+                TextField(
+                  controller: ctrl,
+                  maxLines: 2,
+                  decoration: const InputDecoration(labelText: 'Reason *'),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () {
+                  if (ctrl.text.trim().isEmpty) return;
+                  Navigator.pop(ctx, true);
+                },
+                child: const Text('Confirm'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (confirmed != true) return;
+      final actorId = ref.read(sessionProvider).value?.user?.id;
+      if (actorId == null) return;
+      await ref.read(repositoryProvider).adminRemoveListing(
+            listingId: listing.id,
+            reason: ctrl.text,
+            actorId: actorId,
+            freezeOnly: freezeOnly,
+          );
+      ref.read(refreshCounterProvider.notifier).bump();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              freezeOnly ? 'Listing frozen.' : 'Listing removed.',
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Could not update listing: $e')));
+      }
+    } finally {
+      ctrl.dispose();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final listingsAsync = ref.watch(marketplaceListingsProvider);
@@ -312,6 +379,8 @@ class _MarketplaceScreenState extends ConsumerState<MarketplaceScreen>
           session.role,
           buyerVerified: session.user?.buyerVerified ?? false,
         );
+    final canManageListings =
+        session != null && AuthorizationService.canManageListings(session.role);
 
     final projectMap = {
       for (final p in (projectsAsync.value ?? const [])) p.id: p,
@@ -379,15 +448,44 @@ class _MarketplaceScreenState extends ConsumerState<MarketplaceScreen>
                             subtitle: Text(
                               'Price: \$${l.pricePerCreditUsd}/t • Available: ${l.availableCredits}',
                             ),
-                            trailing: canBuy
-                                ? ElevatedButton(
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (l.status != 'active')
+                                  Padding(
+                                    padding: const EdgeInsets.only(right: 6),
+                                    child: Chip(
+                                      visualDensity: VisualDensity.compact,
+                                      label: Text(l.status),
+                                    ),
+                                  ),
+                                if (canBuy && l.status == 'active')
+                                  ElevatedButton(
                                     onPressed: () => _purchaseDialog(l, p),
                                     child: const Text('Buy'),
                                   )
-                                : const Chip(
+                                else if (!canManageListings)
+                                  const Chip(
                                     avatar: Icon(Icons.lock_outline, size: 16),
                                     label: Text('Verified buyers only'),
                                   ),
+                                if (canManageListings)
+                                  PopupMenuButton<String>(
+                                    tooltip: 'Listing actions',
+                                    onSelected: (value) {
+                                      if (value == 'remove') {
+                                        _adminRemoveListing(l);
+                                      }
+                                    },
+                                    itemBuilder: (_) => const [
+                                      PopupMenuItem(
+                                        value: 'remove',
+                                        child: Text('Remove / freeze'),
+                                      ),
+                                    ],
+                                  ),
+                              ],
+                            ),
                           ),
                         );
                       },
@@ -406,6 +504,10 @@ class _MarketplaceScreenState extends ConsumerState<MarketplaceScreen>
               itemCount: purchases.length,
               itemBuilder: (ctx, index) {
                 final p = purchases[index];
+                final canVerifyPayment = session != null &&
+                    AuthorizationService.canVerifyBuyerPayment(session.role) &&
+                    p.status == PurchaseStatus.requested.dbValue &&
+                    p.buyerId != session.user?.id;
                 final canRetire = p.status == PurchaseStatus.paid.dbValue;
                 final canDispute = p.status != PurchaseStatus.retired.dbValue;
                 return Card(
@@ -413,8 +515,24 @@ class _MarketplaceScreenState extends ConsumerState<MarketplaceScreen>
                     title: Text(p.invoiceNumber),
                     subtitle: Text('Qty: ${p.quantity} • Status: ${p.status}'),
                     trailing: PopupMenuButton<String>(
-                      onSelected: (value) {
+                      onSelected: (value) async {
                         switch (value) {
+                          case 'verify_payment':
+                            try {
+                              await ref
+                                  .read(repositoryProvider)
+                                  .confirmPendingPurchase(
+                                    purchaseId: p.id,
+                                    actorId: session!.user!.id,
+                                  );
+                              ref.read(refreshCounterProvider.notifier).bump();
+                            } catch (e) {
+                              if (mounted) {
+                                ScaffoldMessenger.of(this.context).showSnackBar(
+                                  SnackBar(content: Text('$e')),
+                                );
+                              }
+                            }
                           case 'invoice':
                             _downloadInvoice(
                               p,
@@ -428,6 +546,11 @@ class _MarketplaceScreenState extends ConsumerState<MarketplaceScreen>
                         }
                       },
                       itemBuilder: (ctx) => [
+                        if (canVerifyPayment)
+                          const PopupMenuItem(
+                            value: 'verify_payment',
+                            child: Text('Verify & Approve Payment'),
+                          ),
                         const PopupMenuItem(
                           value: 'invoice',
                           child: Text('Download invoice'),

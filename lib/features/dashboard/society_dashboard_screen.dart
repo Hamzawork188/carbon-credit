@@ -14,9 +14,11 @@ import '../../core/utils/formatters.dart';
 import '../../data/local/app_database.dart';
 import '../../data/repositories/carbon_repository_workflows.dart';
 import '../../domain/models/domain_enums.dart';
+import '../../domain/models/tree_summary.dart';
 import '../../domain/services/authorization_service.dart';
 import '../providers/app_providers.dart';
 import '../widgets/carbon_cards.dart';
+import '../widgets/tree_measurement_countdown.dart';
 
 /// Society Admin Dashboard (FR-24, FR-25, FR-26, FR-27):
 /// Totals, Estimated Credits card, Top Houses, Species Mix chart,
@@ -25,6 +27,96 @@ class SocietyDashboardScreen extends ConsumerWidget {
   const SocietyDashboardScreen({super.key, this.societyId});
 
   final String? societyId;
+
+  Future<void> _houseAdminAction(
+    BuildContext context,
+    WidgetRef ref,
+    HouseSummary house,
+    HouseVerificationStatus target,
+  ) async {
+    final reasonCtrl = TextEditingController();
+    final actionLabel = switch (target) {
+      HouseVerificationStatus.approved => 'Restore / Approve',
+      HouseVerificationStatus.pending => 'Un-verify',
+      HouseVerificationStatus.suspended => 'Suspend',
+      HouseVerificationStatus.removed => 'Remove',
+      _ => target.label,
+    };
+    try {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('$actionLabel ${house.displayName}?'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                target == HouseVerificationStatus.removed
+                    ? 'This is a soft delete. Trees in this house stop counting towards carbon. Existing sold credits are never reversed; affected listings are flagged.'
+                    : 'The owner will be notified and this action is logged.',
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: reasonCtrl,
+                maxLines: 2,
+                decoration: const InputDecoration(labelText: 'Reason *'),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                if (reasonCtrl.text.trim().isEmpty) return;
+                Navigator.pop(ctx, true);
+              },
+              child: Text(actionLabel),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true) return;
+      final session = ref.read(sessionProvider).value;
+      final actorId = session?.user?.id;
+      if (actorId == null) return;
+      await ref
+          .read(repositoryProvider)
+          .adminSetHouseStatus(
+            houseId: house.houseId,
+            status: target,
+            reason: reasonCtrl.text,
+            actorId: actorId,
+          );
+      final sync = ref.read(syncServiceProvider);
+      final report = await sync.syncAll(societyId: house.societyId);
+      if (!report.isOnline) {
+        throw StateError(
+          'Could not reach the server. The change is saved locally and will retry when online.',
+        );
+      }
+      await sync.requireHouseVerificationStatus(
+        houseId: house.houseId,
+        status: target.dbValue,
+      );
+      ref.read(refreshCounterProvider.notifier).bump();
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('${house.displayName}: $actionLabel done.')),
+        );
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Could not update house: $e')));
+      }
+    } finally {
+      reasonCtrl.dispose();
+    }
+  }
 
   Future<void> _reviewHouseDialog(
     BuildContext context,
@@ -54,8 +146,9 @@ class SocietyDashboardScreen extends ConsumerWidget {
                   initialValue: status,
                   decoration: const InputDecoration(labelText: 'Decision'),
                   items: HouseVerificationStatus.values
-                      .map((s) =>
-                          DropdownMenuItem(value: s, child: Text(s.label)))
+                      .map(
+                        (s) => DropdownMenuItem(value: s, child: Text(s.label)),
+                      )
                       .toList(),
                   onChanged: (v) => setLocal(() => status = v ?? status),
                 ),
@@ -63,37 +156,62 @@ class SocietyDashboardScreen extends ConsumerWidget {
                 TextField(
                   controller: reasonCtrl,
                   maxLines: 2,
-                  decoration: const InputDecoration(
-                    labelText: 'Remarks / Rejection Reason (if any)',
+                  decoration: InputDecoration(
+                    labelText:
+                        status == HouseVerificationStatus.rejected ||
+                            status == HouseVerificationStatus.needsInfo
+                        ? 'Rejection Reason * (Mandatory)'
+                        : 'Remarks (Optional)',
                   ),
                 ),
               ],
             ),
             actions: [
               TextButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  child: const Text('Cancel')),
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Cancel'),
+              ),
               FilledButton(
                 onPressed: () async {
+                  if ((status == HouseVerificationStatus.rejected ||
+                          status == HouseVerificationStatus.needsInfo) &&
+                      reasonCtrl.text.trim().isEmpty) {
+                    ScaffoldMessenger.of(ctx).showSnackBar(
+                      const SnackBar(
+                        content: Text('A rejection reason is mandatory.'),
+                      ),
+                    );
+                    return;
+                  }
                   try {
-                    await ref.read(repositoryProvider).reviewHouseVerification(
+                    await ref
+                        .read(repositoryProvider)
+                        .reviewHouseVerification(
                           houseId: house.id,
                           status: status,
                           rejectionReason: reasonCtrl.text,
                           reviewerId: reviewerId,
                         );
-                    try {
-                      await ref
-                          .read(syncServiceProvider)
-                          .syncAll(societyId: house.societyId);
-                    } catch (_) {}
+                    final sync = ref.read(syncServiceProvider);
+                    final report = await sync.syncAll(
+                      societyId: house.societyId,
+                    );
+                    if (!report.isOnline) {
+                      throw StateError(
+                        'Could not reach the server. The decision is saved locally and will retry when online.',
+                      );
+                    }
+                    await sync.requireHouseVerificationStatus(
+                      houseId: house.id,
+                      status: status.dbValue,
+                    );
                     ref.read(refreshCounterProvider.notifier).bump();
                     if (ctx.mounted) Navigator.pop(ctx);
                   } catch (e) {
                     if (ctx.mounted) {
-                      ScaffoldMessenger.of(ctx).showSnackBar(
-                        SnackBar(content: Text('$e')),
-                      );
+                      ScaffoldMessenger.of(
+                        ctx,
+                      ).showSnackBar(SnackBar(content: Text('$e')));
                     }
                   }
                 },
@@ -116,7 +234,9 @@ class SocietyDashboardScreen extends ConsumerWidget {
     final bytes = await ref
         .read(reportServiceProvider)
         .buildSocietyPdf(summary, parameters: params);
-    await ref.read(repositoryProvider).recordReport(
+    await ref
+        .read(repositoryProvider)
+        .recordReport(
           scope: 'society',
           scopeId: summary.societyId,
           fileUrl: 'local://${summary.name}_carbon_report.pdf',
@@ -131,11 +251,12 @@ class SocietyDashboardScreen extends ConsumerWidget {
     if (summary == null) return;
     final actorId = ref.read(sessionProvider).value?.user?.id ?? 'local_user';
     final csv = ref.read(reportServiceProvider).buildSocietyCsv(summary);
-    final safeName =
-        summary.name.replaceAll(RegExp(r'[^A-Za-z0-9_-]+'), '_');
+    final safeName = summary.name.replaceAll(RegExp(r'[^A-Za-z0-9_-]+'), '_');
     final fileName = '${safeName}_carbon_export.csv';
     final bytes = Uint8List.fromList(utf8.encode(csv));
-    await ref.read(repositoryProvider).recordReport(
+    await ref
+        .read(repositoryProvider)
+        .recordReport(
           scope: 'society',
           scopeId: summary.societyId,
           fileUrl: 'local://$fileName',
@@ -144,13 +265,7 @@ class SocietyDashboardScreen extends ConsumerWidget {
     ref.read(refreshCounterProvider.notifier).bump();
     await SharePlus.instance.share(
       ShareParams(
-        files: [
-          XFile.fromData(
-            bytes,
-            mimeType: 'text/csv',
-            name: fileName,
-          ),
-        ],
+        files: [XFile.fromData(bytes, mimeType: 'text/csv', name: fileName)],
         subject: '${summary.name} Carbon Export CSV',
       ),
     );
@@ -161,11 +276,12 @@ class SocietyDashboardScreen extends ConsumerWidget {
     if (summary == null) return;
     final actorId = ref.read(sessionProvider).value?.user?.id ?? 'local_user';
     final xls = ref.read(reportServiceProvider).buildSocietyExcelXml(summary);
-    final safeName =
-        summary.name.replaceAll(RegExp(r'[^A-Za-z0-9_-]+'), '_');
+    final safeName = summary.name.replaceAll(RegExp(r'[^A-Za-z0-9_-]+'), '_');
     final fileName = '${safeName}_carbon_workbook.xls';
     final bytes = Uint8List.fromList(utf8.encode(xls));
-    await ref.read(repositoryProvider).recordReport(
+    await ref
+        .read(repositoryProvider)
+        .recordReport(
           scope: 'society',
           scopeId: summary.societyId,
           fileUrl: 'local://$fileName',
@@ -208,20 +324,15 @@ class SocietyDashboardScreen extends ConsumerWidget {
               children: [
                 Text(
                   'Species & Growth-Rate Table',
-                  style: Theme.of(ctx)
-                      .textTheme
-                      .titleMedium
-                      ?.copyWith(fontWeight: FontWeight.bold),
+                  style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
                 IconButton(
                   icon: const Icon(Icons.add),
                   tooltip: 'Add species',
                   onPressed: () async {
-                    await _editSingleSpeciesDialog(
-                      ctx,
-                      ref,
-                      actorId: actorId,
-                    );
+                    await _editSingleSpeciesDialog(ctx, ref, actorId: actorId);
                     if (ctx.mounted) Navigator.pop(ctx);
                   },
                 ),
@@ -300,30 +411,36 @@ class SocietyDashboardScreen extends ConsumerWidget {
                 const SizedBox(height: 8),
                 TextField(
                   controller: localCtrl,
-                  decoration:
-                      const InputDecoration(labelText: 'Local / Urdu Name'),
+                  decoration: const InputDecoration(
+                    labelText: 'Local / Urdu Name',
+                  ),
                 ),
                 const SizedBox(height: 8),
                 TextField(
                   controller: sciCtrl,
-                  decoration:
-                      const InputDecoration(labelText: 'Scientific Name *'),
+                  decoration: const InputDecoration(
+                    labelText: 'Scientific Name *',
+                  ),
                 ),
                 const SizedBox(height: 8),
                 TextField(
                   controller: rhoCtrl,
-                  keyboardType:
-                      const TextInputType.numberWithOptions(decimal: true),
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
                   decoration: const InputDecoration(
-                      labelText: 'Wood density ρ (g/cm³)'),
+                    labelText: 'Wood density ρ (g/cm³)',
+                  ),
                 ),
                 const SizedBox(height: 8),
                 TextField(
                   controller: growthCtrl,
-                  keyboardType:
-                      const TextInputType.numberWithOptions(decimal: true),
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
                   decoration: const InputDecoration(
-                      labelText: 'Assumed DBH growth (cm/yr)'),
+                    labelText: 'Assumed DBH growth (cm/yr)',
+                  ),
                 ),
                 const SizedBox(height: 8),
                 TextField(
@@ -342,14 +459,17 @@ class SocietyDashboardScreen extends ConsumerWidget {
               onPressed: () async {
                 final rho = double.tryParse(rhoCtrl.text.trim()) ?? 0.60;
                 final growth = double.tryParse(growthCtrl.text.trim()) ?? 0.6;
-                final id = existingId ??
-                    commonCtrl.text
-                        .trim()
-                        .toLowerCase()
-                        .replaceAll(RegExp(r'[^a-z0-9]+'), '_');
+                final id =
+                    existingId ??
+                    commonCtrl.text.trim().toLowerCase().replaceAll(
+                      RegExp(r'[^a-z0-9]+'),
+                      '_',
+                    );
                 if (commonCtrl.text.trim().isEmpty || id.isEmpty) return;
 
-                await ref.read(repositoryProvider).upsertSpecies(
+                await ref
+                    .read(repositoryProvider)
+                    .upsertSpecies(
                       id: id,
                       commonName: commonCtrl.text.trim(),
                       localName: localCtrl.text.trim(),
@@ -433,165 +553,234 @@ class SocietyDashboardScreen extends ConsumerWidget {
           ],
         ],
       ),
-      body: societyAsync.when(
-        data: (society) {
-          if (society == null) {
-            return const Center(child: Text('No Group / Estate selected.'));
-          }
-          return ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              StockAndFluxSummaryCard(
-                title: society.name,
-                subtitle:
-                    '${society.city}, ${society.country} • Invite: ${society.inviteCode}',
-                stockTonnes: society.stockCo2eTonnes,
-                stockRange: society.stockRangeTonnes,
-                annualCaptureTonnes: society.annualCaptureTonnes,
-                hasModelledFlux: society.hasModelledFlux,
-                houseCount: society.houseCount,
-                treeCount: society.aliveTreeCount,
-              ),
-              EstimatedCreditCard(creditEstimate: society.creditEstimate),
-              const SizedBox(height: 8),
-              if (AuthorizationService.canApproveHouse(
-                      session?.role ?? UserRole.resident) &&
-                  societyId == null)
-                pendingHousesAsync.when(
-                  data: (allHouses) {
-                    final waiting = allHouses
-                        .where((h) =>
-                            h.verificationStatus !=
-                            HouseVerificationStatus.approved.dbValue)
-                        .toList();
-                    if (waiting.isEmpty) return const SizedBox.shrink();
-                    return Card(
-                      color: AppTheme.softTint(context, Colors.amber.shade50),
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Pending Unit Applications (${waiting.length})',
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .titleMedium
-                                  ?.copyWith(fontWeight: FontWeight.bold),
-                            ),
-                            const SizedBox(height: 6),
-                            ...waiting.map(
-                              (h) => Padding(
-                                padding: const EdgeInsets.only(bottom: 10),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      '${UnitType.fromDb(h.type).label} ${h.houseNo} ${h.block} • ${h.ownerName}',
-                                      style: const TextStyle(
-                                          fontWeight: FontWeight.w600),
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      '${HouseVerificationStatus.fromDb(h.verificationStatus).label}'
-                                      '${h.testingIdentitySkipped ? ' • Testing / Identity Not Verified' : ''}',
-                                      style:
-                                          Theme.of(context).textTheme.bodySmall,
-                                    ),
-                                    const SizedBox(height: 6),
-                                    Wrap(
-                                      spacing: 8,
-                                      runSpacing: 6,
-                                      children: [
-                                        FilledButton(
-                                          onPressed: () async {
-                                            await ref
-                                                .read(repositoryProvider)
-                                                .reviewHouseVerification(
-                                                  houseId: h.id,
-                                                  status:
-                                                      HouseVerificationStatus
-                                                          .approved,
-                                                  reviewerId: session!.user!.id,
+      body: TreeMeasurementClockBuilder(
+        builder: (context, _) => societyAsync.when(
+          data: (society) {
+            if (society == null) {
+              return const Center(child: Text('No Group / Estate selected.'));
+            }
+            return ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                StockAndFluxSummaryCard(
+                  title: society.name,
+                  subtitle:
+                      '${society.city}, ${society.country} • Invite: ${society.inviteCode}',
+                  stockTonnes: society.stockCo2eTonnes,
+                  stockRange: society.stockRangeTonnes,
+                  annualCaptureTonnes: society.annualCaptureTonnes,
+                  hasModelledFlux: society.hasModelledFlux,
+                  houseCount: society.houseCount,
+                  treeCount: society.aliveTreeCount,
+                ),
+                EstimatedCreditCard(creditEstimate: society.creditEstimate),
+                const SizedBox(height: 8),
+                if (AuthorizationService.canApproveHouse(
+                      session?.role ?? UserRole.resident,
+                    ) &&
+                    societyId == null)
+                  pendingHousesAsync.when(
+                    data: (allHouses) {
+                      final waiting = allHouses
+                          .where(
+                            (h) =>
+                                h.verificationStatus !=
+                                HouseVerificationStatus.approved.dbValue,
+                          )
+                          .toList();
+                      if (waiting.isEmpty) return const SizedBox.shrink();
+                      return Card(
+                        color: AppTheme.softTint(context, Colors.amber.shade50),
+                        child: Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Pending Unit Applications (${waiting.length})',
+                                style: Theme.of(context).textTheme.titleMedium
+                                    ?.copyWith(fontWeight: FontWeight.bold),
+                              ),
+                              const SizedBox(height: 6),
+                              ...waiting.map(
+                                (h) => Padding(
+                                  padding: const EdgeInsets.only(bottom: 10),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        '${UnitType.fromDb(h.type).label} ${h.houseNo} ${h.block} • ${h.ownerName}',
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        '${HouseVerificationStatus.fromDb(h.verificationStatus).label}'
+                                        '${h.testingIdentitySkipped ? ' • Testing / Identity Not Verified' : ''}',
+                                        style: Theme.of(
+                                          context,
+                                        ).textTheme.bodySmall,
+                                      ),
+                                      const SizedBox(height: 6),
+                                      Wrap(
+                                        spacing: 8,
+                                        runSpacing: 6,
+                                        children: [
+                                          FilledButton(
+                                            onPressed: () async {
+                                              try {
+                                                await ref
+                                                    .read(repositoryProvider)
+                                                    .reviewHouseVerification(
+                                                      houseId: h.id,
+                                                      status:
+                                                          HouseVerificationStatus
+                                                              .approved,
+                                                      reviewerId:
+                                                          session!.user!.id,
+                                                    );
+                                                final sync = ref.read(
+                                                  syncServiceProvider,
                                                 );
-                                            try {
-                                              await ref
-                                                  .read(syncServiceProvider)
-                                                  .syncAll(
-                                                      societyId: h.societyId);
-                                            } catch (_) {}
-                                            ref
-                                                .read(refreshCounterProvider
-                                                    .notifier)
-                                                .bump();
-                                          },
-                                          child: const Text('Approve'),
-                                        ),
-                                        OutlinedButton(
-                                          onPressed: () => _reviewHouseDialog(
-                                            context,
-                                            ref,
-                                            h,
-                                            session!.user!.id,
+                                                final report = await sync
+                                                    .syncAll(
+                                                      societyId: h.societyId,
+                                                    );
+                                                if (!report.isOnline) {
+                                                  throw StateError(
+                                                    'Could not reach the server. The approval is saved locally and will retry when online.',
+                                                  );
+                                                }
+                                                await sync
+                                                    .requireHouseVerificationStatus(
+                                                      houseId: h.id,
+                                                      status:
+                                                          HouseVerificationStatus
+                                                              .approved
+                                                              .dbValue,
+                                                    );
+                                              } catch (e) {
+                                                if (context.mounted) {
+                                                  ScaffoldMessenger.of(
+                                                    context,
+                                                  ).showSnackBar(
+                                                    SnackBar(
+                                                      content: Text(
+                                                        'Could not approve house: $e',
+                                                      ),
+                                                    ),
+                                                  );
+                                                }
+                                                return;
+                                              }
+                                              ref
+                                                  .read(
+                                                    refreshCounterProvider
+                                                        .notifier,
+                                                  )
+                                                  .bump();
+                                            },
+                                            child: const Text('Approve'),
                                           ),
-                                          child: const Text('Review'),
-                                        ),
-                                      ],
-                                    ),
-                                  ],
+                                          OutlinedButton(
+                                            onPressed: () => _reviewHouseDialog(
+                                              context,
+                                              ref,
+                                              h,
+                                              session!.user!.id,
+                                            ),
+                                            child: const Text('Review'),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
-                      ),
-                    );
-                  },
-                  loading: () => const SizedBox.shrink(),
-                  error: (_, _) => const SizedBox.shrink(),
-                ),
-              const SizedBox(height: 8),
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Wrap(
-                    spacing: 12,
-                    runSpacing: 8,
-                    children: [
-                      Chip(
-                        avatar: const Icon(Icons.park, size: 18),
-                        label: Text('Public Trees: ${society.publicTreeCount}'),
-                      ),
-                      Chip(
-                        avatar: const Icon(Icons.home_work, size: 18),
-                        label: Text('Private Trees: ${society.privateTreeCount}'),
-                      ),
-                      Chip(
-                        avatar: const Icon(Icons.co2, size: 18),
-                        label: Text(
-                          'Emissions: ${AppFormatters.tonnes(society.annualEmissionsTonnes)}',
+                      );
+                    },
+                    loading: () => const SizedBox.shrink(),
+                    error: (_, _) => const SizedBox.shrink(),
+                  ),
+                const SizedBox(height: 8),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Wrap(
+                      spacing: 12,
+                      runSpacing: 8,
+                      children: [
+                        Chip(
+                          avatar: const Icon(Icons.park, size: 18),
+                          label: Text(
+                            'Public Trees: ${society.publicTreeCount}',
+                          ),
                         ),
-                      ),
-                      Chip(
-                        avatar: const Icon(Icons.balance, size: 18),
-                        label: Text(
-                          'Net Footprint: ${society.netEmissionsTonnes.toStringAsFixed(2)} tCO₂e',
+                        Chip(
+                          avatar: const Icon(Icons.home_work, size: 18),
+                          label: Text(
+                            'Private Trees: ${society.privateTreeCount}',
+                          ),
                         ),
-                      ),
-                      Chip(
-                        avatar: const Icon(Icons.pending_actions, size: 18),
-                        label: Text('Pending Requests: ${society.pendingRequestsCount}'),
-                      ),
-                      Chip(
-                        avatar: const Icon(Icons.report_problem_outlined, size: 18),
-                        label: Text('Open Issues: ${society.openComplaintsCount}'),
-                      ),
-                    ],
+                        Chip(
+                          avatar: const Icon(Icons.co2, size: 18),
+                          label: Text(
+                            'Emissions: ${AppFormatters.tonnes(society.annualEmissionsTonnes)}',
+                          ),
+                        ),
+                        Chip(
+                          avatar: const Icon(Icons.balance, size: 18),
+                          label: Text(
+                            'Net Footprint: ${society.netEmissionsTonnes.toStringAsFixed(2)} tCO₂e',
+                          ),
+                        ),
+                        Chip(
+                          avatar: const Icon(Icons.pending_actions, size: 18),
+                          label: Text(
+                            'Pending Requests: ${society.pendingRequestsCount}',
+                          ),
+                        ),
+                        Chip(
+                          avatar: const Icon(
+                            Icons.report_problem_outlined,
+                            size: 18,
+                          ),
+                          label: Text(
+                            'Open Issues: ${society.openComplaintsCount}',
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(height: 12),
-              if (society.speciesMix.isNotEmpty)
+                const SizedBox(height: 12),
+                if (society.speciesMix.isNotEmpty)
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Species Mix (Alive Trees)',
+                            style: Theme.of(context).textTheme.titleMedium
+                                ?.copyWith(fontWeight: FontWeight.bold),
+                          ),
+                          const SizedBox(height: 12),
+                          SizedBox(
+                            height: 180,
+                            child: _SpeciesBarChart(mix: society.speciesMix),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                const SizedBox(height: 8),
                 Card(
                   child: Padding(
                     padding: const EdgeInsets.all(16),
@@ -599,258 +788,315 @@ class SocietyDashboardScreen extends ConsumerWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Species Mix (Alive Trees)',
-                          style: Theme.of(context)
-                              .textTheme
-                              .titleMedium
+                          'Units in Group / Estate (${society.topHouses.length})',
+                          style: Theme.of(context).textTheme.titleMedium
                               ?.copyWith(fontWeight: FontWeight.bold),
                         ),
-                        const SizedBox(height: 12),
-                        SizedBox(
-                          height: 180,
-                          child: _SpeciesBarChart(mix: society.speciesMix),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              const SizedBox(height: 8),
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Units in Group / Estate (${society.topHouses.length})',
-                        style: Theme.of(context)
-                            .textTheme
-                            .titleMedium
-                            ?.copyWith(fontWeight: FontWeight.bold),
-                      ),
-                      const SizedBox(height: 8),
-                      if (society.topHouses.isEmpty)
-                        const Text('No units recorded yet.')
-                      else
-                        ...society.topHouses.map(
-                              (h) => ListTile(
-                                contentPadding: EdgeInsets.zero,
-                                leading: Icon(
-                                  h.type == UnitType.factory
-                                      ? Icons.factory_outlined
-                                      : Icons.home_outlined,
-                                  color: AppTheme.accentOf(context),
-                                ),
-                                title: Text(
-                                    '${h.displayName} (${h.type.label}) • ${h.ownerName}'),
-                                subtitle: Text(
-                                  '${h.aliveTreeCount} alive trees • '
-                                  'Capture: ${AppFormatters.tonnes(h.annualCaptureTonnes)}/yr'
-                                  '${h.creditEstimate != null ? ' • Est. ${h.creditEstimate!.estimatedCredits.toStringAsFixed(3)} credits/yr' : ''}',
-                                ),
-                                trailing: Text(
-                                  AppFormatters.kg(h.stockCo2eKg),
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    color: AppTheme.accentOf(context),
-                                  ),
-                                ),
-                                onTap: () =>
-                                    context.push('/house/${h.houseId}'),
-                              ),
-                            ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: 8),
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Trees Needing Re-measurement (${society.treesNeedingRemeasurement.length})',
-                        style: Theme.of(context)
-                            .textTheme
-                            .titleMedium
-                            ?.copyWith(fontWeight: FontWeight.bold),
-                      ),
-                      const SizedBox(height: 6),
-                      if (society.treesNeedingRemeasurement.isEmpty)
-                        const Text('All alive trees have recent measurements.')
-                      else
-                        ...society.treesNeedingRemeasurement.take(10).map(
-                              (t) => ListTile(
-                                contentPadding: EdgeInsets.zero,
-                                leading: const Icon(
-                                  Icons.schedule,
-                                  color: AppTheme.warningAmber,
-                                ),
-                                title: Text('${t.label} (${t.speciesName})'),
-                                subtitle: Text(
-                                  t.latestValidMeasurement == null
-                                      ? 'Never measured'
-                                      : 'Last measured ${AppFormatters.date(t.latestValidMeasurement!.measuredAt)}',
-                                ),
-                                trailing: TextButton(
-                                  onPressed: () =>
-                                      context.push('/tree/${t.treeId}/measure'),
-                                  child: const Text('Measure'),
-                                ),
-                              ),
-                            ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: 8),
-              if (isAdmin)
-                pendingHousesAsync.when(
-                  data: (allHouses) {
-                    final waiting = allHouses
-                        .where((h) =>
-                            h.verificationStatus !=
-                            HouseVerificationStatus.approved.dbValue)
-                        .toList();
-                    return Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Resident House Verifications (${waiting.length} awaiting review)',
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .titleMedium
-                                  ?.copyWith(fontWeight: FontWeight.bold),
-                            ),
-                            const SizedBox(height: 6),
-                            if (waiting.isEmpty)
-                              const Text('All submitted resident houses are verified.')
-                            else
-                              ...waiting.map(
-                                (h) => ListTile(
-                                  contentPadding: EdgeInsets.zero,
-                                  title: Text(
-                                    'House ${h.houseNo} ${h.block} • ${h.ownerName}',
-                                  ),
-                                  subtitle: Text(
-                                    '${HouseVerificationStatus.fromDb(h.verificationStatus).label}'
-                                    '${h.testingIdentitySkipped ? ' • Testing / Identity Not Verified' : ''}',
-                                  ),
-                                  trailing: OutlinedButton(
-                                    onPressed: () => _reviewHouseDialog(
-                                      context,
-                                      ref,
-                                      h,
-                                      session!.user!.id,
-                                    ),
-                                    child: const Text('Verify'),
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                    );
-                  },
-                  loading: () => const SizedBox.shrink(),
-                  error: (_, _) => const SizedBox.shrink(),
-                ),
-              const SizedBox(height: 8),
-              flaggedAsync.when(
-                data: (items) => Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Flagged / Rejected Entries (${items.length})',
-                          style: Theme.of(context)
-                              .textTheme
-                              .titleMedium
-                              ?.copyWith(fontWeight: FontWeight.bold),
-                        ),
-                        const SizedBox(height: 6),
-                        if (items.isEmpty)
-                          const Text('No flagged measurements awaiting review.')
+                        const SizedBox(height: 8),
+                        if (society.topHouses.isEmpty)
+                          const Text('No units recorded yet.')
                         else
-                          ...items.map(
-                            (item) => ListTile(
+                          ...society.topHouses.map(
+                            (h) => ListTile(
                               contentPadding: EdgeInsets.zero,
+                              leading: Icon(
+                                h.type == UnitType.factory
+                                    ? Icons.factory_outlined
+                                    : Icons.home_outlined,
+                                color: AppTheme.accentOf(context),
+                              ),
                               title: Text(
-                                '${item.tree.label} (House ${item.house.houseNo})',
+                                '${h.displayName} (${h.type.label}) • ${h.ownerName}',
                               ),
                               subtitle: Text(
-                                '${AppFormatters.kg(item.measurement.co2eKg)} • '
-                                '${item.measurement.flag} ${item.measurement.flagReason ?? ''}',
+                                '${h.aliveTreeCount} alive trees • '
+                                'Capture: ${AppFormatters.tonnes(h.annualCaptureTonnes)}/yr'
+                                '${h.creditEstimate != null ? ' • Est. ${h.creditEstimate!.estimatedCredits.toStringAsFixed(3)} credits/yr' : ''}',
                               ),
-                              trailing: isAdmin
-                                  ? Wrap(
-                                      spacing: 4,
-                                      children: [
-                                        IconButton(
-                                          tooltip: 'Approve',
-                                          icon: Icon(Icons.check_circle,
-                                              color: AppTheme.accentOf(context)),
-                                          onPressed: () async {
-                                            await ref
-                                                .read(repositoryProvider)
-                                                .updateMeasurementFlag(
-                                                  measurementId:
-                                                      item.measurement.id,
-                                                  flag: MeasurementFlag.none,
-                                                  actorId: session!.user!.id,
-                                                );
-                                            ref
-                                                .read(refreshCounterProvider
-                                                    .notifier)
-                                                .bump();
-                                          },
-                                        ),
-                                        IconButton(
-                                          tooltip: 'Reject',
-                                          icon: Icon(Icons.cancel,
-                                              color: Colors.red.shade700),
-                                          onPressed: () async {
-                                            await ref
-                                                .read(repositoryProvider)
-                                                .updateMeasurementFlag(
-                                                  measurementId:
-                                                      item.measurement.id,
-                                                  flag:
-                                                      MeasurementFlag.rejected,
-                                                  reason: 'Rejected by admin',
-                                                  actorId: session!.user!.id,
-                                                );
-                                            ref
-                                                .read(refreshCounterProvider
-                                                    .notifier)
-                                                .bump();
-                                          },
-                                        ),
+                              trailing: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    AppFormatters.kg(h.stockCo2eKg),
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      color: AppTheme.accentOf(context),
+                                    ),
+                                  ),
+                                  if (isAdmin)
+                                    PopupMenuButton<HouseVerificationStatus>(
+                                      tooltip: 'House actions',
+                                      icon: const Icon(Icons.more_vert),
+                                      onSelected: (target) => _houseAdminAction(
+                                        context,
+                                        ref,
+                                        h,
+                                        target,
+                                      ),
+                                      itemBuilder: (_) => [
+                                        if (h.verificationStatus !=
+                                            HouseVerificationStatus.approved)
+                                          const PopupMenuItem(
+                                            value: HouseVerificationStatus
+                                                .approved,
+                                            child: Text('Restore / Approve'),
+                                          ),
+                                        if (h.verificationStatus ==
+                                            HouseVerificationStatus.approved)
+                                          const PopupMenuItem(
+                                            value:
+                                                HouseVerificationStatus.pending,
+                                            child: Text('Un-verify'),
+                                          ),
+                                        if (h.verificationStatus !=
+                                            HouseVerificationStatus.suspended)
+                                          const PopupMenuItem(
+                                            value: HouseVerificationStatus
+                                                .suspended,
+                                            child: Text('Suspend'),
+                                          ),
+                                        if (h.verificationStatus !=
+                                            HouseVerificationStatus.removed)
+                                          const PopupMenuItem(
+                                            value:
+                                                HouseVerificationStatus.removed,
+                                            child: Text('Remove'),
+                                          ),
                                       ],
-                                    )
-                                  : null,
+                                    ),
+                                  if (h.verificationStatus !=
+                                      HouseVerificationStatus.approved)
+                                    Padding(
+                                      padding: const EdgeInsets.only(left: 4),
+                                      child: Chip(
+                                        visualDensity: VisualDensity.compact,
+                                        label: Text(
+                                          h.verificationStatus.label,
+                                          style: const TextStyle(fontSize: 10),
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                              onTap: () => context.push('/house/${h.houseId}'),
                             ),
                           ),
                       ],
                     ),
                   ),
                 ),
-                loading: () => const SizedBox.shrink(),
-                error: (_, _) => const SizedBox.shrink(),
-              ),
-              const SizedBox(height: 24),
-            ],
-          );
-        },
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (err, _) => Center(child: Text('Error: $err')),
+                const SizedBox(height: 8),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Trees Needing Re-measurement (${society.treesNeedingRemeasurement.length})',
+                          style: Theme.of(context).textTheme.titleMedium
+                              ?.copyWith(fontWeight: FontWeight.bold),
+                        ),
+                        const SizedBox(height: 6),
+                        if (society.treesNeedingRemeasurement.isEmpty)
+                          const Text(
+                            'All alive trees have recent measurements.',
+                          )
+                        else
+                          ...society.treesNeedingRemeasurement
+                              .take(10)
+                              .map(
+                                (t) => ListTile(
+                                  contentPadding: EdgeInsets.zero,
+                                  leading: const Icon(
+                                    Icons.schedule,
+                                    color: AppTheme.warningAmber,
+                                  ),
+                                  title: Text('${t.label} (${t.speciesName})'),
+                                  subtitle: Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          t.latestValidMeasurement == null
+                                              ? 'Never measured'
+                                              : 'Last measured ${AppFormatters.date(t.lastMeasuredAt ?? t.latestValidMeasurement!.measuredAt)}',
+                                        ),
+                                      ),
+                                      TreeMeasurementCountdown(
+                                        nextDueAt: t.nextDueAt,
+                                        compact: true,
+                                      ),
+                                    ],
+                                  ),
+                                  trailing: TextButton(
+                                    onPressed: () => context.push(
+                                      '/tree/${t.treeId}/measure',
+                                    ),
+                                    child: const Text('Measure'),
+                                  ),
+                                ),
+                              ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                if (isAdmin)
+                  pendingHousesAsync.when(
+                    data: (allHouses) {
+                      final waiting = allHouses
+                          .where(
+                            (h) =>
+                                h.verificationStatus !=
+                                HouseVerificationStatus.approved.dbValue,
+                          )
+                          .toList();
+                      return Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Resident House Verifications (${waiting.length} awaiting review)',
+                                style: Theme.of(context).textTheme.titleMedium
+                                    ?.copyWith(fontWeight: FontWeight.bold),
+                              ),
+                              const SizedBox(height: 6),
+                              if (waiting.isEmpty)
+                                const Text(
+                                  'All submitted resident houses are verified.',
+                                )
+                              else
+                                ...waiting.map(
+                                  (h) => ListTile(
+                                    contentPadding: EdgeInsets.zero,
+                                    title: Text(
+                                      'House ${h.houseNo} ${h.block} • ${h.ownerName}',
+                                    ),
+                                    subtitle: Text(
+                                      '${HouseVerificationStatus.fromDb(h.verificationStatus).label}'
+                                      '${h.testingIdentitySkipped ? ' • Testing / Identity Not Verified' : ''}',
+                                    ),
+                                    trailing: OutlinedButton(
+                                      onPressed: () => _reviewHouseDialog(
+                                        context,
+                                        ref,
+                                        h,
+                                        session!.user!.id,
+                                      ),
+                                      child: const Text('Verify'),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                    loading: () => const SizedBox.shrink(),
+                    error: (_, _) => const SizedBox.shrink(),
+                  ),
+                const SizedBox(height: 8),
+                flaggedAsync.when(
+                  data: (items) => Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Flagged / Rejected Entries (${items.length})',
+                            style: Theme.of(context).textTheme.titleMedium
+                                ?.copyWith(fontWeight: FontWeight.bold),
+                          ),
+                          const SizedBox(height: 6),
+                          if (items.isEmpty)
+                            const Text(
+                              'No flagged measurements awaiting review.',
+                            )
+                          else
+                            ...items.map(
+                              (item) => ListTile(
+                                contentPadding: EdgeInsets.zero,
+                                title: Text(
+                                  '${item.tree.label} (House ${item.house.houseNo})',
+                                ),
+                                subtitle: Text(
+                                  '${AppFormatters.kg(item.measurement.co2eKg)} • '
+                                  '${item.measurement.flag} ${item.measurement.flagReason ?? ''}',
+                                ),
+                                trailing: isAdmin
+                                    ? Wrap(
+                                        spacing: 4,
+                                        children: [
+                                          IconButton(
+                                            tooltip: 'Approve',
+                                            icon: Icon(
+                                              Icons.check_circle,
+                                              color: AppTheme.accentOf(context),
+                                            ),
+                                            onPressed: () async {
+                                              await ref
+                                                  .read(repositoryProvider)
+                                                  .updateMeasurementFlag(
+                                                    measurementId:
+                                                        item.measurement.id,
+                                                    flag: MeasurementFlag.none,
+                                                    actorId: session!.user!.id,
+                                                  );
+                                              ref
+                                                  .read(
+                                                    refreshCounterProvider
+                                                        .notifier,
+                                                  )
+                                                  .bump();
+                                            },
+                                          ),
+                                          IconButton(
+                                            tooltip: 'Reject',
+                                            icon: Icon(
+                                              Icons.cancel,
+                                              color: Colors.red.shade700,
+                                            ),
+                                            onPressed: () async {
+                                              await ref
+                                                  .read(repositoryProvider)
+                                                  .updateMeasurementFlag(
+                                                    measurementId:
+                                                        item.measurement.id,
+                                                    flag: MeasurementFlag
+                                                        .rejected,
+                                                    reason: 'Rejected by admin',
+                                                    actorId: session!.user!.id,
+                                                  );
+                                              ref
+                                                  .read(
+                                                    refreshCounterProvider
+                                                        .notifier,
+                                                  )
+                                                  .bump();
+                                            },
+                                          ),
+                                        ],
+                                      )
+                                    : null,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  loading: () => const SizedBox.shrink(),
+                  error: (_, _) => const SizedBox.shrink(),
+                ),
+                const SizedBox(height: 24),
+              ],
+            );
+          },
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error: (err, _) => Center(child: Text('Error: $err')),
+        ),
       ),
     );
   }

@@ -70,6 +70,17 @@ class $PoolsTable extends Pools with TableInfo<$PoolsTable, Pool> {
     type: DriftSqlType.dateTime,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _archivedAtMeta = const VerificationMeta(
+    'archivedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> archivedAt = GeneratedColumn<DateTime>(
+    'archived_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _syncedMeta = const VerificationMeta('synced');
   @override
   late final GeneratedColumn<bool> synced = GeneratedColumn<bool>(
@@ -91,6 +102,7 @@ class $PoolsTable extends Pools with TableInfo<$PoolsTable, Pool> {
     country,
     createdAt,
     updatedAt,
+    archivedAt,
     synced,
   ];
   @override
@@ -146,6 +158,12 @@ class $PoolsTable extends Pools with TableInfo<$PoolsTable, Pool> {
     } else if (isInserting) {
       context.missing(_updatedAtMeta);
     }
+    if (data.containsKey('archived_at')) {
+      context.handle(
+        _archivedAtMeta,
+        archivedAt.isAcceptableOrUnknown(data['archived_at']!, _archivedAtMeta),
+      );
+    }
     if (data.containsKey('synced')) {
       context.handle(
         _syncedMeta,
@@ -185,6 +203,10 @@ class $PoolsTable extends Pools with TableInfo<$PoolsTable, Pool> {
         DriftSqlType.dateTime,
         data['${effectivePrefix}updated_at'],
       )!,
+      archivedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}archived_at'],
+      ),
       synced: attachedDatabase.typeMapping.read(
         DriftSqlType.bool,
         data['${effectivePrefix}synced'],
@@ -205,6 +227,7 @@ class Pool extends DataClass implements Insertable<Pool> {
   final String country;
   final DateTime createdAt;
   final DateTime updatedAt;
+  final DateTime? archivedAt;
   final bool synced;
   const Pool({
     required this.id,
@@ -213,6 +236,7 @@ class Pool extends DataClass implements Insertable<Pool> {
     required this.country,
     required this.createdAt,
     required this.updatedAt,
+    this.archivedAt,
     required this.synced,
   });
   @override
@@ -224,6 +248,9 @@ class Pool extends DataClass implements Insertable<Pool> {
     map['country'] = Variable<String>(country);
     map['created_at'] = Variable<DateTime>(createdAt);
     map['updated_at'] = Variable<DateTime>(updatedAt);
+    if (!nullToAbsent || archivedAt != null) {
+      map['archived_at'] = Variable<DateTime>(archivedAt);
+    }
     map['synced'] = Variable<bool>(synced);
     return map;
   }
@@ -236,6 +263,9 @@ class Pool extends DataClass implements Insertable<Pool> {
       country: Value(country),
       createdAt: Value(createdAt),
       updatedAt: Value(updatedAt),
+      archivedAt: archivedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(archivedAt),
       synced: Value(synced),
     );
   }
@@ -252,6 +282,7 @@ class Pool extends DataClass implements Insertable<Pool> {
       country: serializer.fromJson<String>(json['country']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
       updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
+      archivedAt: serializer.fromJson<DateTime?>(json['archivedAt']),
       synced: serializer.fromJson<bool>(json['synced']),
     );
   }
@@ -265,6 +296,7 @@ class Pool extends DataClass implements Insertable<Pool> {
       'country': serializer.toJson<String>(country),
       'createdAt': serializer.toJson<DateTime>(createdAt),
       'updatedAt': serializer.toJson<DateTime>(updatedAt),
+      'archivedAt': serializer.toJson<DateTime?>(archivedAt),
       'synced': serializer.toJson<bool>(synced),
     };
   }
@@ -276,6 +308,7 @@ class Pool extends DataClass implements Insertable<Pool> {
     String? country,
     DateTime? createdAt,
     DateTime? updatedAt,
+    Value<DateTime?> archivedAt = const Value.absent(),
     bool? synced,
   }) => Pool(
     id: id ?? this.id,
@@ -284,6 +317,7 @@ class Pool extends DataClass implements Insertable<Pool> {
     country: country ?? this.country,
     createdAt: createdAt ?? this.createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
+    archivedAt: archivedAt.present ? archivedAt.value : this.archivedAt,
     synced: synced ?? this.synced,
   );
   Pool copyWithCompanion(PoolsCompanion data) {
@@ -294,6 +328,9 @@ class Pool extends DataClass implements Insertable<Pool> {
       country: data.country.present ? data.country.value : this.country,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
       updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+      archivedAt: data.archivedAt.present
+          ? data.archivedAt.value
+          : this.archivedAt,
       synced: data.synced.present ? data.synced.value : this.synced,
     );
   }
@@ -307,14 +344,23 @@ class Pool extends DataClass implements Insertable<Pool> {
           ..write('country: $country, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt, ')
+          ..write('archivedAt: $archivedAt, ')
           ..write('synced: $synced')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode =>
-      Object.hash(id, name, region, country, createdAt, updatedAt, synced);
+  int get hashCode => Object.hash(
+    id,
+    name,
+    region,
+    country,
+    createdAt,
+    updatedAt,
+    archivedAt,
+    synced,
+  );
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -325,6 +371,7 @@ class Pool extends DataClass implements Insertable<Pool> {
           other.country == this.country &&
           other.createdAt == this.createdAt &&
           other.updatedAt == this.updatedAt &&
+          other.archivedAt == this.archivedAt &&
           other.synced == this.synced);
 }
 
@@ -335,6 +382,7 @@ class PoolsCompanion extends UpdateCompanion<Pool> {
   final Value<String> country;
   final Value<DateTime> createdAt;
   final Value<DateTime> updatedAt;
+  final Value<DateTime?> archivedAt;
   final Value<bool> synced;
   final Value<int> rowid;
   const PoolsCompanion({
@@ -344,6 +392,7 @@ class PoolsCompanion extends UpdateCompanion<Pool> {
     this.country = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.updatedAt = const Value.absent(),
+    this.archivedAt = const Value.absent(),
     this.synced = const Value.absent(),
     this.rowid = const Value.absent(),
   });
@@ -354,6 +403,7 @@ class PoolsCompanion extends UpdateCompanion<Pool> {
     this.country = const Value.absent(),
     required DateTime createdAt,
     required DateTime updatedAt,
+    this.archivedAt = const Value.absent(),
     this.synced = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : id = Value(id),
@@ -367,6 +417,7 @@ class PoolsCompanion extends UpdateCompanion<Pool> {
     Expression<String>? country,
     Expression<DateTime>? createdAt,
     Expression<DateTime>? updatedAt,
+    Expression<DateTime>? archivedAt,
     Expression<bool>? synced,
     Expression<int>? rowid,
   }) {
@@ -377,6 +428,7 @@ class PoolsCompanion extends UpdateCompanion<Pool> {
       if (country != null) 'country': country,
       if (createdAt != null) 'created_at': createdAt,
       if (updatedAt != null) 'updated_at': updatedAt,
+      if (archivedAt != null) 'archived_at': archivedAt,
       if (synced != null) 'synced': synced,
       if (rowid != null) 'rowid': rowid,
     });
@@ -389,6 +441,7 @@ class PoolsCompanion extends UpdateCompanion<Pool> {
     Value<String>? country,
     Value<DateTime>? createdAt,
     Value<DateTime>? updatedAt,
+    Value<DateTime?>? archivedAt,
     Value<bool>? synced,
     Value<int>? rowid,
   }) {
@@ -399,6 +452,7 @@ class PoolsCompanion extends UpdateCompanion<Pool> {
       country: country ?? this.country,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
+      archivedAt: archivedAt ?? this.archivedAt,
       synced: synced ?? this.synced,
       rowid: rowid ?? this.rowid,
     );
@@ -425,6 +479,9 @@ class PoolsCompanion extends UpdateCompanion<Pool> {
     if (updatedAt.present) {
       map['updated_at'] = Variable<DateTime>(updatedAt.value);
     }
+    if (archivedAt.present) {
+      map['archived_at'] = Variable<DateTime>(archivedAt.value);
+    }
     if (synced.present) {
       map['synced'] = Variable<bool>(synced.value);
     }
@@ -443,6 +500,7 @@ class PoolsCompanion extends UpdateCompanion<Pool> {
           ..write('country: $country, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt, ')
+          ..write('archivedAt: $archivedAt, ')
           ..write('synced: $synced, ')
           ..write('rowid: $rowid')
           ..write(')'))
@@ -492,6 +550,28 @@ class $SocietiesTable extends Societies
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _regionMeta = const VerificationMeta('region');
+  @override
+  late final GeneratedColumn<String> region = GeneratedColumn<String>(
+    'region',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _districtMeta = const VerificationMeta(
+    'district',
+  );
+  @override
+  late final GeneratedColumn<String> district = GeneratedColumn<String>(
+    'district',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
   static const VerificationMeta _countryMeta = const VerificationMeta(
     'country',
   );
@@ -503,6 +583,20 @@ class $SocietiesTable extends Societies
     type: DriftSqlType.string,
     requiredDuringInsert: false,
     defaultValue: const Constant('Pakistan'),
+  );
+  static const VerificationMeta _isGovernmentRegionMeta =
+      const VerificationMeta('isGovernmentRegion');
+  @override
+  late final GeneratedColumn<bool> isGovernmentRegion = GeneratedColumn<bool>(
+    'is_government_region',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("is_government_region" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
   );
   static const VerificationMeta _inviteCodeMeta = const VerificationMeta(
     'inviteCode',
@@ -577,7 +671,10 @@ class $SocietiesTable extends Societies
     poolId,
     name,
     city,
+    region,
+    district,
     country,
+    isGovernmentRegion,
     inviteCode,
     status,
     deletedAt,
@@ -624,10 +721,31 @@ class $SocietiesTable extends Societies
     } else if (isInserting) {
       context.missing(_cityMeta);
     }
+    if (data.containsKey('region')) {
+      context.handle(
+        _regionMeta,
+        region.isAcceptableOrUnknown(data['region']!, _regionMeta),
+      );
+    }
+    if (data.containsKey('district')) {
+      context.handle(
+        _districtMeta,
+        district.isAcceptableOrUnknown(data['district']!, _districtMeta),
+      );
+    }
     if (data.containsKey('country')) {
       context.handle(
         _countryMeta,
         country.isAcceptableOrUnknown(data['country']!, _countryMeta),
+      );
+    }
+    if (data.containsKey('is_government_region')) {
+      context.handle(
+        _isGovernmentRegionMeta,
+        isGovernmentRegion.isAcceptableOrUnknown(
+          data['is_government_region']!,
+          _isGovernmentRegionMeta,
+        ),
       );
     }
     if (data.containsKey('invite_code')) {
@@ -697,9 +815,21 @@ class $SocietiesTable extends Societies
         DriftSqlType.string,
         data['${effectivePrefix}city'],
       )!,
+      region: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}region'],
+      )!,
+      district: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}district'],
+      )!,
       country: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}country'],
+      )!,
+      isGovernmentRegion: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}is_government_region'],
       )!,
       inviteCode: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
@@ -739,7 +869,10 @@ class Society extends DataClass implements Insertable<Society> {
   final String? poolId;
   final String name;
   final String city;
+  final String region;
+  final String district;
   final String country;
+  final bool isGovernmentRegion;
   final String inviteCode;
   final String status;
   final DateTime? deletedAt;
@@ -751,7 +884,10 @@ class Society extends DataClass implements Insertable<Society> {
     this.poolId,
     required this.name,
     required this.city,
+    required this.region,
+    required this.district,
     required this.country,
+    required this.isGovernmentRegion,
     required this.inviteCode,
     required this.status,
     this.deletedAt,
@@ -768,7 +904,10 @@ class Society extends DataClass implements Insertable<Society> {
     }
     map['name'] = Variable<String>(name);
     map['city'] = Variable<String>(city);
+    map['region'] = Variable<String>(region);
+    map['district'] = Variable<String>(district);
     map['country'] = Variable<String>(country);
+    map['is_government_region'] = Variable<bool>(isGovernmentRegion);
     map['invite_code'] = Variable<String>(inviteCode);
     map['status'] = Variable<String>(status);
     if (!nullToAbsent || deletedAt != null) {
@@ -788,7 +927,10 @@ class Society extends DataClass implements Insertable<Society> {
           : Value(poolId),
       name: Value(name),
       city: Value(city),
+      region: Value(region),
+      district: Value(district),
       country: Value(country),
+      isGovernmentRegion: Value(isGovernmentRegion),
       inviteCode: Value(inviteCode),
       status: Value(status),
       deletedAt: deletedAt == null && nullToAbsent
@@ -810,7 +952,10 @@ class Society extends DataClass implements Insertable<Society> {
       poolId: serializer.fromJson<String?>(json['poolId']),
       name: serializer.fromJson<String>(json['name']),
       city: serializer.fromJson<String>(json['city']),
+      region: serializer.fromJson<String>(json['region']),
+      district: serializer.fromJson<String>(json['district']),
       country: serializer.fromJson<String>(json['country']),
+      isGovernmentRegion: serializer.fromJson<bool>(json['isGovernmentRegion']),
       inviteCode: serializer.fromJson<String>(json['inviteCode']),
       status: serializer.fromJson<String>(json['status']),
       deletedAt: serializer.fromJson<DateTime?>(json['deletedAt']),
@@ -827,7 +972,10 @@ class Society extends DataClass implements Insertable<Society> {
       'poolId': serializer.toJson<String?>(poolId),
       'name': serializer.toJson<String>(name),
       'city': serializer.toJson<String>(city),
+      'region': serializer.toJson<String>(region),
+      'district': serializer.toJson<String>(district),
       'country': serializer.toJson<String>(country),
+      'isGovernmentRegion': serializer.toJson<bool>(isGovernmentRegion),
       'inviteCode': serializer.toJson<String>(inviteCode),
       'status': serializer.toJson<String>(status),
       'deletedAt': serializer.toJson<DateTime?>(deletedAt),
@@ -842,7 +990,10 @@ class Society extends DataClass implements Insertable<Society> {
     Value<String?> poolId = const Value.absent(),
     String? name,
     String? city,
+    String? region,
+    String? district,
     String? country,
+    bool? isGovernmentRegion,
     String? inviteCode,
     String? status,
     Value<DateTime?> deletedAt = const Value.absent(),
@@ -854,7 +1005,10 @@ class Society extends DataClass implements Insertable<Society> {
     poolId: poolId.present ? poolId.value : this.poolId,
     name: name ?? this.name,
     city: city ?? this.city,
+    region: region ?? this.region,
+    district: district ?? this.district,
     country: country ?? this.country,
+    isGovernmentRegion: isGovernmentRegion ?? this.isGovernmentRegion,
     inviteCode: inviteCode ?? this.inviteCode,
     status: status ?? this.status,
     deletedAt: deletedAt.present ? deletedAt.value : this.deletedAt,
@@ -868,7 +1022,12 @@ class Society extends DataClass implements Insertable<Society> {
       poolId: data.poolId.present ? data.poolId.value : this.poolId,
       name: data.name.present ? data.name.value : this.name,
       city: data.city.present ? data.city.value : this.city,
+      region: data.region.present ? data.region.value : this.region,
+      district: data.district.present ? data.district.value : this.district,
       country: data.country.present ? data.country.value : this.country,
+      isGovernmentRegion: data.isGovernmentRegion.present
+          ? data.isGovernmentRegion.value
+          : this.isGovernmentRegion,
       inviteCode: data.inviteCode.present
           ? data.inviteCode.value
           : this.inviteCode,
@@ -887,7 +1046,10 @@ class Society extends DataClass implements Insertable<Society> {
           ..write('poolId: $poolId, ')
           ..write('name: $name, ')
           ..write('city: $city, ')
+          ..write('region: $region, ')
+          ..write('district: $district, ')
           ..write('country: $country, ')
+          ..write('isGovernmentRegion: $isGovernmentRegion, ')
           ..write('inviteCode: $inviteCode, ')
           ..write('status: $status, ')
           ..write('deletedAt: $deletedAt, ')
@@ -904,7 +1066,10 @@ class Society extends DataClass implements Insertable<Society> {
     poolId,
     name,
     city,
+    region,
+    district,
     country,
+    isGovernmentRegion,
     inviteCode,
     status,
     deletedAt,
@@ -920,7 +1085,10 @@ class Society extends DataClass implements Insertable<Society> {
           other.poolId == this.poolId &&
           other.name == this.name &&
           other.city == this.city &&
+          other.region == this.region &&
+          other.district == this.district &&
           other.country == this.country &&
+          other.isGovernmentRegion == this.isGovernmentRegion &&
           other.inviteCode == this.inviteCode &&
           other.status == this.status &&
           other.deletedAt == this.deletedAt &&
@@ -934,7 +1102,10 @@ class SocietiesCompanion extends UpdateCompanion<Society> {
   final Value<String?> poolId;
   final Value<String> name;
   final Value<String> city;
+  final Value<String> region;
+  final Value<String> district;
   final Value<String> country;
+  final Value<bool> isGovernmentRegion;
   final Value<String> inviteCode;
   final Value<String> status;
   final Value<DateTime?> deletedAt;
@@ -947,7 +1118,10 @@ class SocietiesCompanion extends UpdateCompanion<Society> {
     this.poolId = const Value.absent(),
     this.name = const Value.absent(),
     this.city = const Value.absent(),
+    this.region = const Value.absent(),
+    this.district = const Value.absent(),
     this.country = const Value.absent(),
+    this.isGovernmentRegion = const Value.absent(),
     this.inviteCode = const Value.absent(),
     this.status = const Value.absent(),
     this.deletedAt = const Value.absent(),
@@ -961,7 +1135,10 @@ class SocietiesCompanion extends UpdateCompanion<Society> {
     this.poolId = const Value.absent(),
     required String name,
     required String city,
+    this.region = const Value.absent(),
+    this.district = const Value.absent(),
     this.country = const Value.absent(),
+    this.isGovernmentRegion = const Value.absent(),
     required String inviteCode,
     this.status = const Value.absent(),
     this.deletedAt = const Value.absent(),
@@ -980,7 +1157,10 @@ class SocietiesCompanion extends UpdateCompanion<Society> {
     Expression<String>? poolId,
     Expression<String>? name,
     Expression<String>? city,
+    Expression<String>? region,
+    Expression<String>? district,
     Expression<String>? country,
+    Expression<bool>? isGovernmentRegion,
     Expression<String>? inviteCode,
     Expression<String>? status,
     Expression<DateTime>? deletedAt,
@@ -994,7 +1174,11 @@ class SocietiesCompanion extends UpdateCompanion<Society> {
       if (poolId != null) 'pool_id': poolId,
       if (name != null) 'name': name,
       if (city != null) 'city': city,
+      if (region != null) 'region': region,
+      if (district != null) 'district': district,
       if (country != null) 'country': country,
+      if (isGovernmentRegion != null)
+        'is_government_region': isGovernmentRegion,
       if (inviteCode != null) 'invite_code': inviteCode,
       if (status != null) 'status': status,
       if (deletedAt != null) 'deleted_at': deletedAt,
@@ -1010,7 +1194,10 @@ class SocietiesCompanion extends UpdateCompanion<Society> {
     Value<String?>? poolId,
     Value<String>? name,
     Value<String>? city,
+    Value<String>? region,
+    Value<String>? district,
     Value<String>? country,
+    Value<bool>? isGovernmentRegion,
     Value<String>? inviteCode,
     Value<String>? status,
     Value<DateTime?>? deletedAt,
@@ -1024,7 +1211,10 @@ class SocietiesCompanion extends UpdateCompanion<Society> {
       poolId: poolId ?? this.poolId,
       name: name ?? this.name,
       city: city ?? this.city,
+      region: region ?? this.region,
+      district: district ?? this.district,
       country: country ?? this.country,
+      isGovernmentRegion: isGovernmentRegion ?? this.isGovernmentRegion,
       inviteCode: inviteCode ?? this.inviteCode,
       status: status ?? this.status,
       deletedAt: deletedAt ?? this.deletedAt,
@@ -1050,8 +1240,17 @@ class SocietiesCompanion extends UpdateCompanion<Society> {
     if (city.present) {
       map['city'] = Variable<String>(city.value);
     }
+    if (region.present) {
+      map['region'] = Variable<String>(region.value);
+    }
+    if (district.present) {
+      map['district'] = Variable<String>(district.value);
+    }
     if (country.present) {
       map['country'] = Variable<String>(country.value);
+    }
+    if (isGovernmentRegion.present) {
+      map['is_government_region'] = Variable<bool>(isGovernmentRegion.value);
     }
     if (inviteCode.present) {
       map['invite_code'] = Variable<String>(inviteCode.value);
@@ -1084,7 +1283,10 @@ class SocietiesCompanion extends UpdateCompanion<Society> {
           ..write('poolId: $poolId, ')
           ..write('name: $name, ')
           ..write('city: $city, ')
+          ..write('region: $region, ')
+          ..write('district: $district, ')
           ..write('country: $country, ')
+          ..write('isGovernmentRegion: $isGovernmentRegion, ')
           ..write('inviteCode: $inviteCode, ')
           ..write('status: $status, ')
           ..write('deletedAt: $deletedAt, ')
@@ -1256,6 +1458,50 @@ class $UsersTable extends Users with TableInfo<$UsersTable, User> {
     requiredDuringInsert: false,
     defaultValue: const Constant('Pakistan'),
   );
+  static const VerificationMeta _regionMeta = const VerificationMeta('region');
+  @override
+  late final GeneratedColumn<String> region = GeneratedColumn<String>(
+    'region',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _districtMeta = const VerificationMeta(
+    'district',
+  );
+  @override
+  late final GeneratedColumn<String> district = GeneratedColumn<String>(
+    'district',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _cityMeta = const VerificationMeta('city');
+  @override
+  late final GeneratedColumn<String> city = GeneratedColumn<String>(
+    'city',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _jurisdictionTypeMeta = const VerificationMeta(
+    'jurisdictionType',
+  );
+  @override
+  late final GeneratedColumn<String> jurisdictionType = GeneratedColumn<String>(
+    'jurisdiction_type',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('society'),
+  );
   static const VerificationMeta _addressMeta = const VerificationMeta(
     'address',
   );
@@ -1388,6 +1634,10 @@ class $UsersTable extends Users with TableInfo<$UsersTable, User> {
     businessType,
     buyerType,
     country,
+    region,
+    district,
+    city,
+    jurisdictionType,
     address,
     contactPerson,
     buyerVerified,
@@ -1507,6 +1757,33 @@ class $UsersTable extends Users with TableInfo<$UsersTable, User> {
       context.handle(
         _countryMeta,
         country.isAcceptableOrUnknown(data['country']!, _countryMeta),
+      );
+    }
+    if (data.containsKey('region')) {
+      context.handle(
+        _regionMeta,
+        region.isAcceptableOrUnknown(data['region']!, _regionMeta),
+      );
+    }
+    if (data.containsKey('district')) {
+      context.handle(
+        _districtMeta,
+        district.isAcceptableOrUnknown(data['district']!, _districtMeta),
+      );
+    }
+    if (data.containsKey('city')) {
+      context.handle(
+        _cityMeta,
+        city.isAcceptableOrUnknown(data['city']!, _cityMeta),
+      );
+    }
+    if (data.containsKey('jurisdiction_type')) {
+      context.handle(
+        _jurisdictionTypeMeta,
+        jurisdictionType.isAcceptableOrUnknown(
+          data['jurisdiction_type']!,
+          _jurisdictionTypeMeta,
+        ),
       );
     }
     if (data.containsKey('address')) {
@@ -1647,6 +1924,22 @@ class $UsersTable extends Users with TableInfo<$UsersTable, User> {
         DriftSqlType.string,
         data['${effectivePrefix}country'],
       )!,
+      region: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}region'],
+      )!,
+      district: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}district'],
+      )!,
+      city: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}city'],
+      )!,
+      jurisdictionType: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}jurisdiction_type'],
+      )!,
       address: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}address'],
@@ -1707,6 +2000,10 @@ class User extends DataClass implements Insertable<User> {
   final String businessType;
   final String buyerType;
   final String country;
+  final String region;
+  final String district;
+  final String city;
+  final String jurisdictionType;
   final String address;
   final String contactPerson;
   final bool buyerVerified;
@@ -1731,6 +2028,10 @@ class User extends DataClass implements Insertable<User> {
     required this.businessType,
     required this.buyerType,
     required this.country,
+    required this.region,
+    required this.district,
+    required this.city,
+    required this.jurisdictionType,
     required this.address,
     required this.contactPerson,
     required this.buyerVerified,
@@ -1762,6 +2063,10 @@ class User extends DataClass implements Insertable<User> {
     map['business_type'] = Variable<String>(businessType);
     map['buyer_type'] = Variable<String>(buyerType);
     map['country'] = Variable<String>(country);
+    map['region'] = Variable<String>(region);
+    map['district'] = Variable<String>(district);
+    map['city'] = Variable<String>(city);
+    map['jurisdiction_type'] = Variable<String>(jurisdictionType);
     map['address'] = Variable<String>(address);
     map['contact_person'] = Variable<String>(contactPerson);
     map['buyer_verified'] = Variable<bool>(buyerVerified);
@@ -1796,6 +2101,10 @@ class User extends DataClass implements Insertable<User> {
       businessType: Value(businessType),
       buyerType: Value(buyerType),
       country: Value(country),
+      region: Value(region),
+      district: Value(district),
+      city: Value(city),
+      jurisdictionType: Value(jurisdictionType),
       address: Value(address),
       contactPerson: Value(contactPerson),
       buyerVerified: Value(buyerVerified),
@@ -1828,6 +2137,10 @@ class User extends DataClass implements Insertable<User> {
       businessType: serializer.fromJson<String>(json['businessType']),
       buyerType: serializer.fromJson<String>(json['buyerType']),
       country: serializer.fromJson<String>(json['country']),
+      region: serializer.fromJson<String>(json['region']),
+      district: serializer.fromJson<String>(json['district']),
+      city: serializer.fromJson<String>(json['city']),
+      jurisdictionType: serializer.fromJson<String>(json['jurisdictionType']),
       address: serializer.fromJson<String>(json['address']),
       contactPerson: serializer.fromJson<String>(json['contactPerson']),
       buyerVerified: serializer.fromJson<bool>(json['buyerVerified']),
@@ -1861,6 +2174,10 @@ class User extends DataClass implements Insertable<User> {
       'businessType': serializer.toJson<String>(businessType),
       'buyerType': serializer.toJson<String>(buyerType),
       'country': serializer.toJson<String>(country),
+      'region': serializer.toJson<String>(region),
+      'district': serializer.toJson<String>(district),
+      'city': serializer.toJson<String>(city),
+      'jurisdictionType': serializer.toJson<String>(jurisdictionType),
       'address': serializer.toJson<String>(address),
       'contactPerson': serializer.toJson<String>(contactPerson),
       'buyerVerified': serializer.toJson<bool>(buyerVerified),
@@ -1890,6 +2207,10 @@ class User extends DataClass implements Insertable<User> {
     String? businessType,
     String? buyerType,
     String? country,
+    String? region,
+    String? district,
+    String? city,
+    String? jurisdictionType,
     String? address,
     String? contactPerson,
     bool? buyerVerified,
@@ -1914,6 +2235,10 @@ class User extends DataClass implements Insertable<User> {
     businessType: businessType ?? this.businessType,
     buyerType: buyerType ?? this.buyerType,
     country: country ?? this.country,
+    region: region ?? this.region,
+    district: district ?? this.district,
+    city: city ?? this.city,
+    jurisdictionType: jurisdictionType ?? this.jurisdictionType,
     address: address ?? this.address,
     contactPerson: contactPerson ?? this.contactPerson,
     buyerVerified: buyerVerified ?? this.buyerVerified,
@@ -1949,6 +2274,12 @@ class User extends DataClass implements Insertable<User> {
           : this.businessType,
       buyerType: data.buyerType.present ? data.buyerType.value : this.buyerType,
       country: data.country.present ? data.country.value : this.country,
+      region: data.region.present ? data.region.value : this.region,
+      district: data.district.present ? data.district.value : this.district,
+      city: data.city.present ? data.city.value : this.city,
+      jurisdictionType: data.jurisdictionType.present
+          ? data.jurisdictionType.value
+          : this.jurisdictionType,
       address: data.address.present ? data.address.value : this.address,
       contactPerson: data.contactPerson.present
           ? data.contactPerson.value
@@ -1988,6 +2319,10 @@ class User extends DataClass implements Insertable<User> {
           ..write('businessType: $businessType, ')
           ..write('buyerType: $buyerType, ')
           ..write('country: $country, ')
+          ..write('region: $region, ')
+          ..write('district: $district, ')
+          ..write('city: $city, ')
+          ..write('jurisdictionType: $jurisdictionType, ')
           ..write('address: $address, ')
           ..write('contactPerson: $contactPerson, ')
           ..write('buyerVerified: $buyerVerified, ')
@@ -2017,6 +2352,10 @@ class User extends DataClass implements Insertable<User> {
     businessType,
     buyerType,
     country,
+    region,
+    district,
+    city,
+    jurisdictionType,
     address,
     contactPerson,
     buyerVerified,
@@ -2045,6 +2384,10 @@ class User extends DataClass implements Insertable<User> {
           other.businessType == this.businessType &&
           other.buyerType == this.buyerType &&
           other.country == this.country &&
+          other.region == this.region &&
+          other.district == this.district &&
+          other.city == this.city &&
+          other.jurisdictionType == this.jurisdictionType &&
           other.address == this.address &&
           other.contactPerson == this.contactPerson &&
           other.buyerVerified == this.buyerVerified &&
@@ -2071,6 +2414,10 @@ class UsersCompanion extends UpdateCompanion<User> {
   final Value<String> businessType;
   final Value<String> buyerType;
   final Value<String> country;
+  final Value<String> region;
+  final Value<String> district;
+  final Value<String> city;
+  final Value<String> jurisdictionType;
   final Value<String> address;
   final Value<String> contactPerson;
   final Value<bool> buyerVerified;
@@ -2096,6 +2443,10 @@ class UsersCompanion extends UpdateCompanion<User> {
     this.businessType = const Value.absent(),
     this.buyerType = const Value.absent(),
     this.country = const Value.absent(),
+    this.region = const Value.absent(),
+    this.district = const Value.absent(),
+    this.city = const Value.absent(),
+    this.jurisdictionType = const Value.absent(),
     this.address = const Value.absent(),
     this.contactPerson = const Value.absent(),
     this.buyerVerified = const Value.absent(),
@@ -2122,6 +2473,10 @@ class UsersCompanion extends UpdateCompanion<User> {
     this.businessType = const Value.absent(),
     this.buyerType = const Value.absent(),
     this.country = const Value.absent(),
+    this.region = const Value.absent(),
+    this.district = const Value.absent(),
+    this.city = const Value.absent(),
+    this.jurisdictionType = const Value.absent(),
     this.address = const Value.absent(),
     this.contactPerson = const Value.absent(),
     this.buyerVerified = const Value.absent(),
@@ -2152,6 +2507,10 @@ class UsersCompanion extends UpdateCompanion<User> {
     Expression<String>? businessType,
     Expression<String>? buyerType,
     Expression<String>? country,
+    Expression<String>? region,
+    Expression<String>? district,
+    Expression<String>? city,
+    Expression<String>? jurisdictionType,
     Expression<String>? address,
     Expression<String>? contactPerson,
     Expression<bool>? buyerVerified,
@@ -2178,6 +2537,10 @@ class UsersCompanion extends UpdateCompanion<User> {
       if (businessType != null) 'business_type': businessType,
       if (buyerType != null) 'buyer_type': buyerType,
       if (country != null) 'country': country,
+      if (region != null) 'region': region,
+      if (district != null) 'district': district,
+      if (city != null) 'city': city,
+      if (jurisdictionType != null) 'jurisdiction_type': jurisdictionType,
       if (address != null) 'address': address,
       if (contactPerson != null) 'contact_person': contactPerson,
       if (buyerVerified != null) 'buyer_verified': buyerVerified,
@@ -2208,6 +2571,10 @@ class UsersCompanion extends UpdateCompanion<User> {
     Value<String>? businessType,
     Value<String>? buyerType,
     Value<String>? country,
+    Value<String>? region,
+    Value<String>? district,
+    Value<String>? city,
+    Value<String>? jurisdictionType,
     Value<String>? address,
     Value<String>? contactPerson,
     Value<bool>? buyerVerified,
@@ -2234,6 +2601,10 @@ class UsersCompanion extends UpdateCompanion<User> {
       businessType: businessType ?? this.businessType,
       buyerType: buyerType ?? this.buyerType,
       country: country ?? this.country,
+      region: region ?? this.region,
+      district: district ?? this.district,
+      city: city ?? this.city,
+      jurisdictionType: jurisdictionType ?? this.jurisdictionType,
       address: address ?? this.address,
       contactPerson: contactPerson ?? this.contactPerson,
       buyerVerified: buyerVerified ?? this.buyerVerified,
@@ -2294,6 +2665,18 @@ class UsersCompanion extends UpdateCompanion<User> {
     if (country.present) {
       map['country'] = Variable<String>(country.value);
     }
+    if (region.present) {
+      map['region'] = Variable<String>(region.value);
+    }
+    if (district.present) {
+      map['district'] = Variable<String>(district.value);
+    }
+    if (city.present) {
+      map['city'] = Variable<String>(city.value);
+    }
+    if (jurisdictionType.present) {
+      map['jurisdiction_type'] = Variable<String>(jurisdictionType.value);
+    }
     if (address.present) {
       map['address'] = Variable<String>(address.value);
     }
@@ -2348,6 +2731,10 @@ class UsersCompanion extends UpdateCompanion<User> {
           ..write('businessType: $businessType, ')
           ..write('buyerType: $buyerType, ')
           ..write('country: $country, ')
+          ..write('region: $region, ')
+          ..write('district: $district, ')
+          ..write('city: $city, ')
+          ..write('jurisdictionType: $jurisdictionType, ')
           ..write('address: $address, ')
           ..write('contactPerson: $contactPerson, ')
           ..write('buyerVerified: $buyerVerified, ')
@@ -5634,6 +6021,29 @@ class $TreesTable extends Trees with TableInfo<$TreesTable, Tree> {
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _lastMeasuredAtMeta = const VerificationMeta(
+    'lastMeasuredAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> lastMeasuredAt =
+      GeneratedColumn<DateTime>(
+        'last_measured_at',
+        aliasedName,
+        true,
+        type: DriftSqlType.dateTime,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _nextDueAtMeta = const VerificationMeta(
+    'nextDueAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> nextDueAt = GeneratedColumn<DateTime>(
+    'next_due_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _isUnsupportedFormMeta = const VerificationMeta(
     'isUnsupportedForm',
   );
@@ -5740,6 +6150,8 @@ class $TreesTable extends Trees with TableInfo<$TreesTable, Tree> {
     healthStatus,
     verificationStatus,
     verifiedBy,
+    lastMeasuredAt,
+    nextDueAt,
     isUnsupportedForm,
     isDemoData,
     deletedAt,
@@ -5880,6 +6292,21 @@ class $TreesTable extends Trees with TableInfo<$TreesTable, Tree> {
         verifiedBy.isAcceptableOrUnknown(data['verified_by']!, _verifiedByMeta),
       );
     }
+    if (data.containsKey('last_measured_at')) {
+      context.handle(
+        _lastMeasuredAtMeta,
+        lastMeasuredAt.isAcceptableOrUnknown(
+          data['last_measured_at']!,
+          _lastMeasuredAtMeta,
+        ),
+      );
+    }
+    if (data.containsKey('next_due_at')) {
+      context.handle(
+        _nextDueAtMeta,
+        nextDueAt.isAcceptableOrUnknown(data['next_due_at']!, _nextDueAtMeta),
+      );
+    }
     if (data.containsKey('is_unsupported_form')) {
       context.handle(
         _isUnsupportedFormMeta,
@@ -6011,6 +6438,14 @@ class $TreesTable extends Trees with TableInfo<$TreesTable, Tree> {
         DriftSqlType.string,
         data['${effectivePrefix}verified_by'],
       ),
+      lastMeasuredAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}last_measured_at'],
+      ),
+      nextDueAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}next_due_at'],
+      ),
       isUnsupportedForm: attachedDatabase.typeMapping.read(
         DriftSqlType.bool,
         data['${effectivePrefix}is_unsupported_form'],
@@ -6066,6 +6501,8 @@ class Tree extends DataClass implements Insertable<Tree> {
   final String healthStatus;
   final String verificationStatus;
   final String? verifiedBy;
+  final DateTime? lastMeasuredAt;
+  final DateTime? nextDueAt;
   final bool isUnsupportedForm;
   final bool isDemoData;
   final DateTime? deletedAt;
@@ -6091,6 +6528,8 @@ class Tree extends DataClass implements Insertable<Tree> {
     required this.healthStatus,
     required this.verificationStatus,
     this.verifiedBy,
+    this.lastMeasuredAt,
+    this.nextDueAt,
     required this.isUnsupportedForm,
     required this.isDemoData,
     this.deletedAt,
@@ -6137,6 +6576,12 @@ class Tree extends DataClass implements Insertable<Tree> {
     if (!nullToAbsent || verifiedBy != null) {
       map['verified_by'] = Variable<String>(verifiedBy);
     }
+    if (!nullToAbsent || lastMeasuredAt != null) {
+      map['last_measured_at'] = Variable<DateTime>(lastMeasuredAt);
+    }
+    if (!nullToAbsent || nextDueAt != null) {
+      map['next_due_at'] = Variable<DateTime>(nextDueAt);
+    }
     map['is_unsupported_form'] = Variable<bool>(isUnsupportedForm);
     map['is_demo_data'] = Variable<bool>(isDemoData);
     if (!nullToAbsent || deletedAt != null) {
@@ -6182,6 +6627,12 @@ class Tree extends DataClass implements Insertable<Tree> {
       verifiedBy: verifiedBy == null && nullToAbsent
           ? const Value.absent()
           : Value(verifiedBy),
+      lastMeasuredAt: lastMeasuredAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(lastMeasuredAt),
+      nextDueAt: nextDueAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(nextDueAt),
       isUnsupportedForm: Value(isUnsupportedForm),
       isDemoData: Value(isDemoData),
       deletedAt: deletedAt == null && nullToAbsent
@@ -6219,6 +6670,8 @@ class Tree extends DataClass implements Insertable<Tree> {
         json['verificationStatus'],
       ),
       verifiedBy: serializer.fromJson<String?>(json['verifiedBy']),
+      lastMeasuredAt: serializer.fromJson<DateTime?>(json['lastMeasuredAt']),
+      nextDueAt: serializer.fromJson<DateTime?>(json['nextDueAt']),
       isUnsupportedForm: serializer.fromJson<bool>(json['isUnsupportedForm']),
       isDemoData: serializer.fromJson<bool>(json['isDemoData']),
       deletedAt: serializer.fromJson<DateTime?>(json['deletedAt']),
@@ -6249,6 +6702,8 @@ class Tree extends DataClass implements Insertable<Tree> {
       'healthStatus': serializer.toJson<String>(healthStatus),
       'verificationStatus': serializer.toJson<String>(verificationStatus),
       'verifiedBy': serializer.toJson<String?>(verifiedBy),
+      'lastMeasuredAt': serializer.toJson<DateTime?>(lastMeasuredAt),
+      'nextDueAt': serializer.toJson<DateTime?>(nextDueAt),
       'isUnsupportedForm': serializer.toJson<bool>(isUnsupportedForm),
       'isDemoData': serializer.toJson<bool>(isDemoData),
       'deletedAt': serializer.toJson<DateTime?>(deletedAt),
@@ -6277,6 +6732,8 @@ class Tree extends DataClass implements Insertable<Tree> {
     String? healthStatus,
     String? verificationStatus,
     Value<String?> verifiedBy = const Value.absent(),
+    Value<DateTime?> lastMeasuredAt = const Value.absent(),
+    Value<DateTime?> nextDueAt = const Value.absent(),
     bool? isUnsupportedForm,
     bool? isDemoData,
     Value<DateTime?> deletedAt = const Value.absent(),
@@ -6304,6 +6761,10 @@ class Tree extends DataClass implements Insertable<Tree> {
     healthStatus: healthStatus ?? this.healthStatus,
     verificationStatus: verificationStatus ?? this.verificationStatus,
     verifiedBy: verifiedBy.present ? verifiedBy.value : this.verifiedBy,
+    lastMeasuredAt: lastMeasuredAt.present
+        ? lastMeasuredAt.value
+        : this.lastMeasuredAt,
+    nextDueAt: nextDueAt.present ? nextDueAt.value : this.nextDueAt,
     isUnsupportedForm: isUnsupportedForm ?? this.isUnsupportedForm,
     isDemoData: isDemoData ?? this.isDemoData,
     deletedAt: deletedAt.present ? deletedAt.value : this.deletedAt,
@@ -6343,6 +6804,10 @@ class Tree extends DataClass implements Insertable<Tree> {
       verifiedBy: data.verifiedBy.present
           ? data.verifiedBy.value
           : this.verifiedBy,
+      lastMeasuredAt: data.lastMeasuredAt.present
+          ? data.lastMeasuredAt.value
+          : this.lastMeasuredAt,
+      nextDueAt: data.nextDueAt.present ? data.nextDueAt.value : this.nextDueAt,
       isUnsupportedForm: data.isUnsupportedForm.present
           ? data.isUnsupportedForm.value
           : this.isUnsupportedForm,
@@ -6377,6 +6842,8 @@ class Tree extends DataClass implements Insertable<Tree> {
           ..write('healthStatus: $healthStatus, ')
           ..write('verificationStatus: $verificationStatus, ')
           ..write('verifiedBy: $verifiedBy, ')
+          ..write('lastMeasuredAt: $lastMeasuredAt, ')
+          ..write('nextDueAt: $nextDueAt, ')
           ..write('isUnsupportedForm: $isUnsupportedForm, ')
           ..write('isDemoData: $isDemoData, ')
           ..write('deletedAt: $deletedAt, ')
@@ -6407,6 +6874,8 @@ class Tree extends DataClass implements Insertable<Tree> {
     healthStatus,
     verificationStatus,
     verifiedBy,
+    lastMeasuredAt,
+    nextDueAt,
     isUnsupportedForm,
     isDemoData,
     deletedAt,
@@ -6436,6 +6905,8 @@ class Tree extends DataClass implements Insertable<Tree> {
           other.healthStatus == this.healthStatus &&
           other.verificationStatus == this.verificationStatus &&
           other.verifiedBy == this.verifiedBy &&
+          other.lastMeasuredAt == this.lastMeasuredAt &&
+          other.nextDueAt == this.nextDueAt &&
           other.isUnsupportedForm == this.isUnsupportedForm &&
           other.isDemoData == this.isDemoData &&
           other.deletedAt == this.deletedAt &&
@@ -6463,6 +6934,8 @@ class TreesCompanion extends UpdateCompanion<Tree> {
   final Value<String> healthStatus;
   final Value<String> verificationStatus;
   final Value<String?> verifiedBy;
+  final Value<DateTime?> lastMeasuredAt;
+  final Value<DateTime?> nextDueAt;
   final Value<bool> isUnsupportedForm;
   final Value<bool> isDemoData;
   final Value<DateTime?> deletedAt;
@@ -6489,6 +6962,8 @@ class TreesCompanion extends UpdateCompanion<Tree> {
     this.healthStatus = const Value.absent(),
     this.verificationStatus = const Value.absent(),
     this.verifiedBy = const Value.absent(),
+    this.lastMeasuredAt = const Value.absent(),
+    this.nextDueAt = const Value.absent(),
     this.isUnsupportedForm = const Value.absent(),
     this.isDemoData = const Value.absent(),
     this.deletedAt = const Value.absent(),
@@ -6516,6 +6991,8 @@ class TreesCompanion extends UpdateCompanion<Tree> {
     this.healthStatus = const Value.absent(),
     this.verificationStatus = const Value.absent(),
     this.verifiedBy = const Value.absent(),
+    this.lastMeasuredAt = const Value.absent(),
+    this.nextDueAt = const Value.absent(),
     this.isUnsupportedForm = const Value.absent(),
     this.isDemoData = const Value.absent(),
     this.deletedAt = const Value.absent(),
@@ -6548,6 +7025,8 @@ class TreesCompanion extends UpdateCompanion<Tree> {
     Expression<String>? healthStatus,
     Expression<String>? verificationStatus,
     Expression<String>? verifiedBy,
+    Expression<DateTime>? lastMeasuredAt,
+    Expression<DateTime>? nextDueAt,
     Expression<bool>? isUnsupportedForm,
     Expression<bool>? isDemoData,
     Expression<DateTime>? deletedAt,
@@ -6575,6 +7054,8 @@ class TreesCompanion extends UpdateCompanion<Tree> {
       if (healthStatus != null) 'health_status': healthStatus,
       if (verificationStatus != null) 'verification_status': verificationStatus,
       if (verifiedBy != null) 'verified_by': verifiedBy,
+      if (lastMeasuredAt != null) 'last_measured_at': lastMeasuredAt,
+      if (nextDueAt != null) 'next_due_at': nextDueAt,
       if (isUnsupportedForm != null) 'is_unsupported_form': isUnsupportedForm,
       if (isDemoData != null) 'is_demo_data': isDemoData,
       if (deletedAt != null) 'deleted_at': deletedAt,
@@ -6604,6 +7085,8 @@ class TreesCompanion extends UpdateCompanion<Tree> {
     Value<String>? healthStatus,
     Value<String>? verificationStatus,
     Value<String?>? verifiedBy,
+    Value<DateTime?>? lastMeasuredAt,
+    Value<DateTime?>? nextDueAt,
     Value<bool>? isUnsupportedForm,
     Value<bool>? isDemoData,
     Value<DateTime?>? deletedAt,
@@ -6631,6 +7114,8 @@ class TreesCompanion extends UpdateCompanion<Tree> {
       healthStatus: healthStatus ?? this.healthStatus,
       verificationStatus: verificationStatus ?? this.verificationStatus,
       verifiedBy: verifiedBy ?? this.verifiedBy,
+      lastMeasuredAt: lastMeasuredAt ?? this.lastMeasuredAt,
+      nextDueAt: nextDueAt ?? this.nextDueAt,
       isUnsupportedForm: isUnsupportedForm ?? this.isUnsupportedForm,
       isDemoData: isDemoData ?? this.isDemoData,
       deletedAt: deletedAt ?? this.deletedAt,
@@ -6696,6 +7181,12 @@ class TreesCompanion extends UpdateCompanion<Tree> {
     if (verifiedBy.present) {
       map['verified_by'] = Variable<String>(verifiedBy.value);
     }
+    if (lastMeasuredAt.present) {
+      map['last_measured_at'] = Variable<DateTime>(lastMeasuredAt.value);
+    }
+    if (nextDueAt.present) {
+      map['next_due_at'] = Variable<DateTime>(nextDueAt.value);
+    }
     if (isUnsupportedForm.present) {
       map['is_unsupported_form'] = Variable<bool>(isUnsupportedForm.value);
     }
@@ -6743,6 +7234,8 @@ class TreesCompanion extends UpdateCompanion<Tree> {
           ..write('healthStatus: $healthStatus, ')
           ..write('verificationStatus: $verificationStatus, ')
           ..write('verifiedBy: $verifiedBy, ')
+          ..write('lastMeasuredAt: $lastMeasuredAt, ')
+          ..write('nextDueAt: $nextDueAt, ')
           ..write('isUnsupportedForm: $isUnsupportedForm, ')
           ..write('isDemoData: $isDemoData, ')
           ..write('deletedAt: $deletedAt, ')
@@ -8030,6 +8523,818 @@ class TreeRequestsCompanion extends UpdateCompanion<TreeRequest> {
   }
 }
 
+class $TreeReverificationsTable extends TreeReverifications
+    with TableInfo<$TreeReverificationsTable, TreeReverification> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $TreeReverificationsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _treeIdMeta = const VerificationMeta('treeId');
+  @override
+  late final GeneratedColumn<String> treeId = GeneratedColumn<String>(
+    'tree_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _societyIdMeta = const VerificationMeta(
+    'societyId',
+  );
+  @override
+  late final GeneratedColumn<String> societyId = GeneratedColumn<String>(
+    'society_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _requestedByMeta = const VerificationMeta(
+    'requestedBy',
+  );
+  @override
+  late final GeneratedColumn<String> requestedBy = GeneratedColumn<String>(
+    'requested_by',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _reasonMeta = const VerificationMeta('reason');
+  @override
+  late final GeneratedColumn<String> reason = GeneratedColumn<String>(
+    'reason',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _statusMeta = const VerificationMeta('status');
+  @override
+  late final GeneratedColumn<String> status = GeneratedColumn<String>(
+    'status',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('pending'),
+  );
+  static const VerificationMeta _photoUrlMeta = const VerificationMeta(
+    'photoUrl',
+  );
+  @override
+  late final GeneratedColumn<String> photoUrl = GeneratedColumn<String>(
+    'photo_url',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _circumferenceCmMeta = const VerificationMeta(
+    'circumferenceCm',
+  );
+  @override
+  late final GeneratedColumn<double> circumferenceCm = GeneratedColumn<double>(
+    'circumference_cm',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _heightMMeta = const VerificationMeta(
+    'heightM',
+  );
+  @override
+  late final GeneratedColumn<double> heightM = GeneratedColumn<double>(
+    'height_m',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _officerNotesMeta = const VerificationMeta(
+    'officerNotes',
+  );
+  @override
+  late final GeneratedColumn<String> officerNotes = GeneratedColumn<String>(
+    'officer_notes',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _reviewedByMeta = const VerificationMeta(
+    'reviewedBy',
+  );
+  @override
+  late final GeneratedColumn<String> reviewedBy = GeneratedColumn<String>(
+    'reviewed_by',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> createdAt = GeneratedColumn<DateTime>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> updatedAt = GeneratedColumn<DateTime>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _syncedMeta = const VerificationMeta('synced');
+  @override
+  late final GeneratedColumn<bool> synced = GeneratedColumn<bool>(
+    'synced',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("synced" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    treeId,
+    societyId,
+    requestedBy,
+    reason,
+    status,
+    photoUrl,
+    circumferenceCm,
+    heightM,
+    officerNotes,
+    reviewedBy,
+    createdAt,
+    updatedAt,
+    synced,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'tree_reverifications';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<TreeReverification> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('tree_id')) {
+      context.handle(
+        _treeIdMeta,
+        treeId.isAcceptableOrUnknown(data['tree_id']!, _treeIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_treeIdMeta);
+    }
+    if (data.containsKey('society_id')) {
+      context.handle(
+        _societyIdMeta,
+        societyId.isAcceptableOrUnknown(data['society_id']!, _societyIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_societyIdMeta);
+    }
+    if (data.containsKey('requested_by')) {
+      context.handle(
+        _requestedByMeta,
+        requestedBy.isAcceptableOrUnknown(
+          data['requested_by']!,
+          _requestedByMeta,
+        ),
+      );
+    }
+    if (data.containsKey('reason')) {
+      context.handle(
+        _reasonMeta,
+        reason.isAcceptableOrUnknown(data['reason']!, _reasonMeta),
+      );
+    }
+    if (data.containsKey('status')) {
+      context.handle(
+        _statusMeta,
+        status.isAcceptableOrUnknown(data['status']!, _statusMeta),
+      );
+    }
+    if (data.containsKey('photo_url')) {
+      context.handle(
+        _photoUrlMeta,
+        photoUrl.isAcceptableOrUnknown(data['photo_url']!, _photoUrlMeta),
+      );
+    }
+    if (data.containsKey('circumference_cm')) {
+      context.handle(
+        _circumferenceCmMeta,
+        circumferenceCm.isAcceptableOrUnknown(
+          data['circumference_cm']!,
+          _circumferenceCmMeta,
+        ),
+      );
+    }
+    if (data.containsKey('height_m')) {
+      context.handle(
+        _heightMMeta,
+        heightM.isAcceptableOrUnknown(data['height_m']!, _heightMMeta),
+      );
+    }
+    if (data.containsKey('officer_notes')) {
+      context.handle(
+        _officerNotesMeta,
+        officerNotes.isAcceptableOrUnknown(
+          data['officer_notes']!,
+          _officerNotesMeta,
+        ),
+      );
+    }
+    if (data.containsKey('reviewed_by')) {
+      context.handle(
+        _reviewedByMeta,
+        reviewedBy.isAcceptableOrUnknown(data['reviewed_by']!, _reviewedByMeta),
+      );
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    if (data.containsKey('synced')) {
+      context.handle(
+        _syncedMeta,
+        synced.isAcceptableOrUnknown(data['synced']!, _syncedMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  TreeReverification map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return TreeReverification(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      treeId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}tree_id'],
+      )!,
+      societyId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}society_id'],
+      )!,
+      requestedBy: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}requested_by'],
+      ),
+      reason: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}reason'],
+      )!,
+      status: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}status'],
+      )!,
+      photoUrl: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}photo_url'],
+      ),
+      circumferenceCm: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}circumference_cm'],
+      ),
+      heightM: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}height_m'],
+      ),
+      officerNotes: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}officer_notes'],
+      )!,
+      reviewedBy: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}reviewed_by'],
+      ),
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}created_at'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}updated_at'],
+      )!,
+      synced: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}synced'],
+      )!,
+    );
+  }
+
+  @override
+  $TreeReverificationsTable createAlias(String alias) {
+    return $TreeReverificationsTable(attachedDatabase, alias);
+  }
+}
+
+class TreeReverification extends DataClass
+    implements Insertable<TreeReverification> {
+  final String id;
+  final String treeId;
+  final String societyId;
+  final String? requestedBy;
+  final String reason;
+  final String status;
+  final String? photoUrl;
+  final double? circumferenceCm;
+  final double? heightM;
+  final String officerNotes;
+  final String? reviewedBy;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+  final bool synced;
+  const TreeReverification({
+    required this.id,
+    required this.treeId,
+    required this.societyId,
+    this.requestedBy,
+    required this.reason,
+    required this.status,
+    this.photoUrl,
+    this.circumferenceCm,
+    this.heightM,
+    required this.officerNotes,
+    this.reviewedBy,
+    required this.createdAt,
+    required this.updatedAt,
+    required this.synced,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['tree_id'] = Variable<String>(treeId);
+    map['society_id'] = Variable<String>(societyId);
+    if (!nullToAbsent || requestedBy != null) {
+      map['requested_by'] = Variable<String>(requestedBy);
+    }
+    map['reason'] = Variable<String>(reason);
+    map['status'] = Variable<String>(status);
+    if (!nullToAbsent || photoUrl != null) {
+      map['photo_url'] = Variable<String>(photoUrl);
+    }
+    if (!nullToAbsent || circumferenceCm != null) {
+      map['circumference_cm'] = Variable<double>(circumferenceCm);
+    }
+    if (!nullToAbsent || heightM != null) {
+      map['height_m'] = Variable<double>(heightM);
+    }
+    map['officer_notes'] = Variable<String>(officerNotes);
+    if (!nullToAbsent || reviewedBy != null) {
+      map['reviewed_by'] = Variable<String>(reviewedBy);
+    }
+    map['created_at'] = Variable<DateTime>(createdAt);
+    map['updated_at'] = Variable<DateTime>(updatedAt);
+    map['synced'] = Variable<bool>(synced);
+    return map;
+  }
+
+  TreeReverificationsCompanion toCompanion(bool nullToAbsent) {
+    return TreeReverificationsCompanion(
+      id: Value(id),
+      treeId: Value(treeId),
+      societyId: Value(societyId),
+      requestedBy: requestedBy == null && nullToAbsent
+          ? const Value.absent()
+          : Value(requestedBy),
+      reason: Value(reason),
+      status: Value(status),
+      photoUrl: photoUrl == null && nullToAbsent
+          ? const Value.absent()
+          : Value(photoUrl),
+      circumferenceCm: circumferenceCm == null && nullToAbsent
+          ? const Value.absent()
+          : Value(circumferenceCm),
+      heightM: heightM == null && nullToAbsent
+          ? const Value.absent()
+          : Value(heightM),
+      officerNotes: Value(officerNotes),
+      reviewedBy: reviewedBy == null && nullToAbsent
+          ? const Value.absent()
+          : Value(reviewedBy),
+      createdAt: Value(createdAt),
+      updatedAt: Value(updatedAt),
+      synced: Value(synced),
+    );
+  }
+
+  factory TreeReverification.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return TreeReverification(
+      id: serializer.fromJson<String>(json['id']),
+      treeId: serializer.fromJson<String>(json['treeId']),
+      societyId: serializer.fromJson<String>(json['societyId']),
+      requestedBy: serializer.fromJson<String?>(json['requestedBy']),
+      reason: serializer.fromJson<String>(json['reason']),
+      status: serializer.fromJson<String>(json['status']),
+      photoUrl: serializer.fromJson<String?>(json['photoUrl']),
+      circumferenceCm: serializer.fromJson<double?>(json['circumferenceCm']),
+      heightM: serializer.fromJson<double?>(json['heightM']),
+      officerNotes: serializer.fromJson<String>(json['officerNotes']),
+      reviewedBy: serializer.fromJson<String?>(json['reviewedBy']),
+      createdAt: serializer.fromJson<DateTime>(json['createdAt']),
+      updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
+      synced: serializer.fromJson<bool>(json['synced']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'treeId': serializer.toJson<String>(treeId),
+      'societyId': serializer.toJson<String>(societyId),
+      'requestedBy': serializer.toJson<String?>(requestedBy),
+      'reason': serializer.toJson<String>(reason),
+      'status': serializer.toJson<String>(status),
+      'photoUrl': serializer.toJson<String?>(photoUrl),
+      'circumferenceCm': serializer.toJson<double?>(circumferenceCm),
+      'heightM': serializer.toJson<double?>(heightM),
+      'officerNotes': serializer.toJson<String>(officerNotes),
+      'reviewedBy': serializer.toJson<String?>(reviewedBy),
+      'createdAt': serializer.toJson<DateTime>(createdAt),
+      'updatedAt': serializer.toJson<DateTime>(updatedAt),
+      'synced': serializer.toJson<bool>(synced),
+    };
+  }
+
+  TreeReverification copyWith({
+    String? id,
+    String? treeId,
+    String? societyId,
+    Value<String?> requestedBy = const Value.absent(),
+    String? reason,
+    String? status,
+    Value<String?> photoUrl = const Value.absent(),
+    Value<double?> circumferenceCm = const Value.absent(),
+    Value<double?> heightM = const Value.absent(),
+    String? officerNotes,
+    Value<String?> reviewedBy = const Value.absent(),
+    DateTime? createdAt,
+    DateTime? updatedAt,
+    bool? synced,
+  }) => TreeReverification(
+    id: id ?? this.id,
+    treeId: treeId ?? this.treeId,
+    societyId: societyId ?? this.societyId,
+    requestedBy: requestedBy.present ? requestedBy.value : this.requestedBy,
+    reason: reason ?? this.reason,
+    status: status ?? this.status,
+    photoUrl: photoUrl.present ? photoUrl.value : this.photoUrl,
+    circumferenceCm: circumferenceCm.present
+        ? circumferenceCm.value
+        : this.circumferenceCm,
+    heightM: heightM.present ? heightM.value : this.heightM,
+    officerNotes: officerNotes ?? this.officerNotes,
+    reviewedBy: reviewedBy.present ? reviewedBy.value : this.reviewedBy,
+    createdAt: createdAt ?? this.createdAt,
+    updatedAt: updatedAt ?? this.updatedAt,
+    synced: synced ?? this.synced,
+  );
+  TreeReverification copyWithCompanion(TreeReverificationsCompanion data) {
+    return TreeReverification(
+      id: data.id.present ? data.id.value : this.id,
+      treeId: data.treeId.present ? data.treeId.value : this.treeId,
+      societyId: data.societyId.present ? data.societyId.value : this.societyId,
+      requestedBy: data.requestedBy.present
+          ? data.requestedBy.value
+          : this.requestedBy,
+      reason: data.reason.present ? data.reason.value : this.reason,
+      status: data.status.present ? data.status.value : this.status,
+      photoUrl: data.photoUrl.present ? data.photoUrl.value : this.photoUrl,
+      circumferenceCm: data.circumferenceCm.present
+          ? data.circumferenceCm.value
+          : this.circumferenceCm,
+      heightM: data.heightM.present ? data.heightM.value : this.heightM,
+      officerNotes: data.officerNotes.present
+          ? data.officerNotes.value
+          : this.officerNotes,
+      reviewedBy: data.reviewedBy.present
+          ? data.reviewedBy.value
+          : this.reviewedBy,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+      synced: data.synced.present ? data.synced.value : this.synced,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('TreeReverification(')
+          ..write('id: $id, ')
+          ..write('treeId: $treeId, ')
+          ..write('societyId: $societyId, ')
+          ..write('requestedBy: $requestedBy, ')
+          ..write('reason: $reason, ')
+          ..write('status: $status, ')
+          ..write('photoUrl: $photoUrl, ')
+          ..write('circumferenceCm: $circumferenceCm, ')
+          ..write('heightM: $heightM, ')
+          ..write('officerNotes: $officerNotes, ')
+          ..write('reviewedBy: $reviewedBy, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('synced: $synced')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    treeId,
+    societyId,
+    requestedBy,
+    reason,
+    status,
+    photoUrl,
+    circumferenceCm,
+    heightM,
+    officerNotes,
+    reviewedBy,
+    createdAt,
+    updatedAt,
+    synced,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is TreeReverification &&
+          other.id == this.id &&
+          other.treeId == this.treeId &&
+          other.societyId == this.societyId &&
+          other.requestedBy == this.requestedBy &&
+          other.reason == this.reason &&
+          other.status == this.status &&
+          other.photoUrl == this.photoUrl &&
+          other.circumferenceCm == this.circumferenceCm &&
+          other.heightM == this.heightM &&
+          other.officerNotes == this.officerNotes &&
+          other.reviewedBy == this.reviewedBy &&
+          other.createdAt == this.createdAt &&
+          other.updatedAt == this.updatedAt &&
+          other.synced == this.synced);
+}
+
+class TreeReverificationsCompanion extends UpdateCompanion<TreeReverification> {
+  final Value<String> id;
+  final Value<String> treeId;
+  final Value<String> societyId;
+  final Value<String?> requestedBy;
+  final Value<String> reason;
+  final Value<String> status;
+  final Value<String?> photoUrl;
+  final Value<double?> circumferenceCm;
+  final Value<double?> heightM;
+  final Value<String> officerNotes;
+  final Value<String?> reviewedBy;
+  final Value<DateTime> createdAt;
+  final Value<DateTime> updatedAt;
+  final Value<bool> synced;
+  final Value<int> rowid;
+  const TreeReverificationsCompanion({
+    this.id = const Value.absent(),
+    this.treeId = const Value.absent(),
+    this.societyId = const Value.absent(),
+    this.requestedBy = const Value.absent(),
+    this.reason = const Value.absent(),
+    this.status = const Value.absent(),
+    this.photoUrl = const Value.absent(),
+    this.circumferenceCm = const Value.absent(),
+    this.heightM = const Value.absent(),
+    this.officerNotes = const Value.absent(),
+    this.reviewedBy = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.synced = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  TreeReverificationsCompanion.insert({
+    required String id,
+    required String treeId,
+    required String societyId,
+    this.requestedBy = const Value.absent(),
+    this.reason = const Value.absent(),
+    this.status = const Value.absent(),
+    this.photoUrl = const Value.absent(),
+    this.circumferenceCm = const Value.absent(),
+    this.heightM = const Value.absent(),
+    this.officerNotes = const Value.absent(),
+    this.reviewedBy = const Value.absent(),
+    required DateTime createdAt,
+    required DateTime updatedAt,
+    this.synced = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       treeId = Value(treeId),
+       societyId = Value(societyId),
+       createdAt = Value(createdAt),
+       updatedAt = Value(updatedAt);
+  static Insertable<TreeReverification> custom({
+    Expression<String>? id,
+    Expression<String>? treeId,
+    Expression<String>? societyId,
+    Expression<String>? requestedBy,
+    Expression<String>? reason,
+    Expression<String>? status,
+    Expression<String>? photoUrl,
+    Expression<double>? circumferenceCm,
+    Expression<double>? heightM,
+    Expression<String>? officerNotes,
+    Expression<String>? reviewedBy,
+    Expression<DateTime>? createdAt,
+    Expression<DateTime>? updatedAt,
+    Expression<bool>? synced,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (treeId != null) 'tree_id': treeId,
+      if (societyId != null) 'society_id': societyId,
+      if (requestedBy != null) 'requested_by': requestedBy,
+      if (reason != null) 'reason': reason,
+      if (status != null) 'status': status,
+      if (photoUrl != null) 'photo_url': photoUrl,
+      if (circumferenceCm != null) 'circumference_cm': circumferenceCm,
+      if (heightM != null) 'height_m': heightM,
+      if (officerNotes != null) 'officer_notes': officerNotes,
+      if (reviewedBy != null) 'reviewed_by': reviewedBy,
+      if (createdAt != null) 'created_at': createdAt,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (synced != null) 'synced': synced,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  TreeReverificationsCompanion copyWith({
+    Value<String>? id,
+    Value<String>? treeId,
+    Value<String>? societyId,
+    Value<String?>? requestedBy,
+    Value<String>? reason,
+    Value<String>? status,
+    Value<String?>? photoUrl,
+    Value<double?>? circumferenceCm,
+    Value<double?>? heightM,
+    Value<String>? officerNotes,
+    Value<String?>? reviewedBy,
+    Value<DateTime>? createdAt,
+    Value<DateTime>? updatedAt,
+    Value<bool>? synced,
+    Value<int>? rowid,
+  }) {
+    return TreeReverificationsCompanion(
+      id: id ?? this.id,
+      treeId: treeId ?? this.treeId,
+      societyId: societyId ?? this.societyId,
+      requestedBy: requestedBy ?? this.requestedBy,
+      reason: reason ?? this.reason,
+      status: status ?? this.status,
+      photoUrl: photoUrl ?? this.photoUrl,
+      circumferenceCm: circumferenceCm ?? this.circumferenceCm,
+      heightM: heightM ?? this.heightM,
+      officerNotes: officerNotes ?? this.officerNotes,
+      reviewedBy: reviewedBy ?? this.reviewedBy,
+      createdAt: createdAt ?? this.createdAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+      synced: synced ?? this.synced,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (treeId.present) {
+      map['tree_id'] = Variable<String>(treeId.value);
+    }
+    if (societyId.present) {
+      map['society_id'] = Variable<String>(societyId.value);
+    }
+    if (requestedBy.present) {
+      map['requested_by'] = Variable<String>(requestedBy.value);
+    }
+    if (reason.present) {
+      map['reason'] = Variable<String>(reason.value);
+    }
+    if (status.present) {
+      map['status'] = Variable<String>(status.value);
+    }
+    if (photoUrl.present) {
+      map['photo_url'] = Variable<String>(photoUrl.value);
+    }
+    if (circumferenceCm.present) {
+      map['circumference_cm'] = Variable<double>(circumferenceCm.value);
+    }
+    if (heightM.present) {
+      map['height_m'] = Variable<double>(heightM.value);
+    }
+    if (officerNotes.present) {
+      map['officer_notes'] = Variable<String>(officerNotes.value);
+    }
+    if (reviewedBy.present) {
+      map['reviewed_by'] = Variable<String>(reviewedBy.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<DateTime>(createdAt.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<DateTime>(updatedAt.value);
+    }
+    if (synced.present) {
+      map['synced'] = Variable<bool>(synced.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('TreeReverificationsCompanion(')
+          ..write('id: $id, ')
+          ..write('treeId: $treeId, ')
+          ..write('societyId: $societyId, ')
+          ..write('requestedBy: $requestedBy, ')
+          ..write('reason: $reason, ')
+          ..write('status: $status, ')
+          ..write('photoUrl: $photoUrl, ')
+          ..write('circumferenceCm: $circumferenceCm, ')
+          ..write('heightM: $heightM, ')
+          ..write('officerNotes: $officerNotes, ')
+          ..write('reviewedBy: $reviewedBy, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('synced: $synced, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 class $TreeInspectionsTable extends TreeInspections
     with TableInfo<$TreeInspectionsTable, TreeInspection> {
   @override
@@ -9019,6 +10324,28 @@ class $MeasurementsTable extends Measurements
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _statusMeta = const VerificationMeta('status');
+  @override
+  late final GeneratedColumn<String> status = GeneratedColumn<String>(
+    'status',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('approved'),
+  );
+  static const VerificationMeta _submittedByMeta = const VerificationMeta(
+    'submittedBy',
+  );
+  @override
+  late final GeneratedColumn<String> submittedBy = GeneratedColumn<String>(
+    'submitted_by',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
   static const VerificationMeta _verifiedByMeta = const VerificationMeta(
     'verifiedBy',
   );
@@ -9097,6 +10424,8 @@ class $MeasurementsTable extends Measurements
     paramsJson,
     flag,
     flagReason,
+    status,
+    submittedBy,
     verifiedBy,
     createdBy,
     createdAt,
@@ -9256,6 +10585,21 @@ class $MeasurementsTable extends Measurements
         flagReason.isAcceptableOrUnknown(data['flag_reason']!, _flagReasonMeta),
       );
     }
+    if (data.containsKey('status')) {
+      context.handle(
+        _statusMeta,
+        status.isAcceptableOrUnknown(data['status']!, _statusMeta),
+      );
+    }
+    if (data.containsKey('submitted_by')) {
+      context.handle(
+        _submittedByMeta,
+        submittedBy.isAcceptableOrUnknown(
+          data['submitted_by']!,
+          _submittedByMeta,
+        ),
+      );
+    }
     if (data.containsKey('verified_by')) {
       context.handle(
         _verifiedByMeta,
@@ -9377,6 +10721,14 @@ class $MeasurementsTable extends Measurements
         DriftSqlType.string,
         data['${effectivePrefix}flag_reason'],
       ),
+      status: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}status'],
+      )!,
+      submittedBy: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}submitted_by'],
+      )!,
       verifiedBy: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}verified_by'],
@@ -9426,6 +10778,12 @@ class Measurement extends DataClass implements Insertable<Measurement> {
   final String paramsJson;
   final String flag;
   final String? flagReason;
+
+  /// pending | approved | rejected. Source of truth for whether the row counts.
+  final String status;
+
+  /// User who submitted the field reading (created_by is kept for audit).
+  final String submittedBy;
   final String? verifiedBy;
   final String createdBy;
   final DateTime createdAt;
@@ -9451,6 +10809,8 @@ class Measurement extends DataClass implements Insertable<Measurement> {
     required this.paramsJson,
     required this.flag,
     this.flagReason,
+    required this.status,
+    required this.submittedBy,
     this.verifiedBy,
     required this.createdBy,
     required this.createdAt,
@@ -9487,6 +10847,8 @@ class Measurement extends DataClass implements Insertable<Measurement> {
     if (!nullToAbsent || flagReason != null) {
       map['flag_reason'] = Variable<String>(flagReason);
     }
+    map['status'] = Variable<String>(status);
+    map['submitted_by'] = Variable<String>(submittedBy);
     if (!nullToAbsent || verifiedBy != null) {
       map['verified_by'] = Variable<String>(verifiedBy);
     }
@@ -9522,6 +10884,8 @@ class Measurement extends DataClass implements Insertable<Measurement> {
       flagReason: flagReason == null && nullToAbsent
           ? const Value.absent()
           : Value(flagReason),
+      status: Value(status),
+      submittedBy: Value(submittedBy),
       verifiedBy: verifiedBy == null && nullToAbsent
           ? const Value.absent()
           : Value(verifiedBy),
@@ -9557,6 +10921,8 @@ class Measurement extends DataClass implements Insertable<Measurement> {
       paramsJson: serializer.fromJson<String>(json['paramsJson']),
       flag: serializer.fromJson<String>(json['flag']),
       flagReason: serializer.fromJson<String?>(json['flagReason']),
+      status: serializer.fromJson<String>(json['status']),
+      submittedBy: serializer.fromJson<String>(json['submittedBy']),
       verifiedBy: serializer.fromJson<String?>(json['verifiedBy']),
       createdBy: serializer.fromJson<String>(json['createdBy']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
@@ -9587,6 +10953,8 @@ class Measurement extends DataClass implements Insertable<Measurement> {
       'paramsJson': serializer.toJson<String>(paramsJson),
       'flag': serializer.toJson<String>(flag),
       'flagReason': serializer.toJson<String?>(flagReason),
+      'status': serializer.toJson<String>(status),
+      'submittedBy': serializer.toJson<String>(submittedBy),
       'verifiedBy': serializer.toJson<String?>(verifiedBy),
       'createdBy': serializer.toJson<String>(createdBy),
       'createdAt': serializer.toJson<DateTime>(createdAt),
@@ -9615,6 +10983,8 @@ class Measurement extends DataClass implements Insertable<Measurement> {
     String? paramsJson,
     String? flag,
     Value<String?> flagReason = const Value.absent(),
+    String? status,
+    String? submittedBy,
     Value<String?> verifiedBy = const Value.absent(),
     String? createdBy,
     DateTime? createdAt,
@@ -9640,6 +11010,8 @@ class Measurement extends DataClass implements Insertable<Measurement> {
     paramsJson: paramsJson ?? this.paramsJson,
     flag: flag ?? this.flag,
     flagReason: flagReason.present ? flagReason.value : this.flagReason,
+    status: status ?? this.status,
+    submittedBy: submittedBy ?? this.submittedBy,
     verifiedBy: verifiedBy.present ? verifiedBy.value : this.verifiedBy,
     createdBy: createdBy ?? this.createdBy,
     createdAt: createdAt ?? this.createdAt,
@@ -9677,6 +11049,10 @@ class Measurement extends DataClass implements Insertable<Measurement> {
       flagReason: data.flagReason.present
           ? data.flagReason.value
           : this.flagReason,
+      status: data.status.present ? data.status.value : this.status,
+      submittedBy: data.submittedBy.present
+          ? data.submittedBy.value
+          : this.submittedBy,
       verifiedBy: data.verifiedBy.present
           ? data.verifiedBy.value
           : this.verifiedBy,
@@ -9709,6 +11085,8 @@ class Measurement extends DataClass implements Insertable<Measurement> {
           ..write('paramsJson: $paramsJson, ')
           ..write('flag: $flag, ')
           ..write('flagReason: $flagReason, ')
+          ..write('status: $status, ')
+          ..write('submittedBy: $submittedBy, ')
           ..write('verifiedBy: $verifiedBy, ')
           ..write('createdBy: $createdBy, ')
           ..write('createdAt: $createdAt, ')
@@ -9739,6 +11117,8 @@ class Measurement extends DataClass implements Insertable<Measurement> {
     paramsJson,
     flag,
     flagReason,
+    status,
+    submittedBy,
     verifiedBy,
     createdBy,
     createdAt,
@@ -9768,6 +11148,8 @@ class Measurement extends DataClass implements Insertable<Measurement> {
           other.paramsJson == this.paramsJson &&
           other.flag == this.flag &&
           other.flagReason == this.flagReason &&
+          other.status == this.status &&
+          other.submittedBy == this.submittedBy &&
           other.verifiedBy == this.verifiedBy &&
           other.createdBy == this.createdBy &&
           other.createdAt == this.createdAt &&
@@ -9795,6 +11177,8 @@ class MeasurementsCompanion extends UpdateCompanion<Measurement> {
   final Value<String> paramsJson;
   final Value<String> flag;
   final Value<String?> flagReason;
+  final Value<String> status;
+  final Value<String> submittedBy;
   final Value<String?> verifiedBy;
   final Value<String> createdBy;
   final Value<DateTime> createdAt;
@@ -9821,6 +11205,8 @@ class MeasurementsCompanion extends UpdateCompanion<Measurement> {
     this.paramsJson = const Value.absent(),
     this.flag = const Value.absent(),
     this.flagReason = const Value.absent(),
+    this.status = const Value.absent(),
+    this.submittedBy = const Value.absent(),
     this.verifiedBy = const Value.absent(),
     this.createdBy = const Value.absent(),
     this.createdAt = const Value.absent(),
@@ -9848,6 +11234,8 @@ class MeasurementsCompanion extends UpdateCompanion<Measurement> {
     this.paramsJson = const Value.absent(),
     this.flag = const Value.absent(),
     this.flagReason = const Value.absent(),
+    this.status = const Value.absent(),
+    this.submittedBy = const Value.absent(),
     this.verifiedBy = const Value.absent(),
     required String createdBy,
     required DateTime createdAt,
@@ -9889,6 +11277,8 @@ class MeasurementsCompanion extends UpdateCompanion<Measurement> {
     Expression<String>? paramsJson,
     Expression<String>? flag,
     Expression<String>? flagReason,
+    Expression<String>? status,
+    Expression<String>? submittedBy,
     Expression<String>? verifiedBy,
     Expression<String>? createdBy,
     Expression<DateTime>? createdAt,
@@ -9916,6 +11306,8 @@ class MeasurementsCompanion extends UpdateCompanion<Measurement> {
       if (paramsJson != null) 'params_json': paramsJson,
       if (flag != null) 'flag': flag,
       if (flagReason != null) 'flag_reason': flagReason,
+      if (status != null) 'status': status,
+      if (submittedBy != null) 'submitted_by': submittedBy,
       if (verifiedBy != null) 'verified_by': verifiedBy,
       if (createdBy != null) 'created_by': createdBy,
       if (createdAt != null) 'created_at': createdAt,
@@ -9945,6 +11337,8 @@ class MeasurementsCompanion extends UpdateCompanion<Measurement> {
     Value<String>? paramsJson,
     Value<String>? flag,
     Value<String?>? flagReason,
+    Value<String>? status,
+    Value<String>? submittedBy,
     Value<String?>? verifiedBy,
     Value<String>? createdBy,
     Value<DateTime>? createdAt,
@@ -9972,6 +11366,8 @@ class MeasurementsCompanion extends UpdateCompanion<Measurement> {
       paramsJson: paramsJson ?? this.paramsJson,
       flag: flag ?? this.flag,
       flagReason: flagReason ?? this.flagReason,
+      status: status ?? this.status,
+      submittedBy: submittedBy ?? this.submittedBy,
       verifiedBy: verifiedBy ?? this.verifiedBy,
       createdBy: createdBy ?? this.createdBy,
       createdAt: createdAt ?? this.createdAt,
@@ -10041,6 +11437,12 @@ class MeasurementsCompanion extends UpdateCompanion<Measurement> {
     if (flagReason.present) {
       map['flag_reason'] = Variable<String>(flagReason.value);
     }
+    if (status.present) {
+      map['status'] = Variable<String>(status.value);
+    }
+    if (submittedBy.present) {
+      map['submitted_by'] = Variable<String>(submittedBy.value);
+    }
     if (verifiedBy.present) {
       map['verified_by'] = Variable<String>(verifiedBy.value);
     }
@@ -10084,10 +11486,681 @@ class MeasurementsCompanion extends UpdateCompanion<Measurement> {
           ..write('paramsJson: $paramsJson, ')
           ..write('flag: $flag, ')
           ..write('flagReason: $flagReason, ')
+          ..write('status: $status, ')
+          ..write('submittedBy: $submittedBy, ')
           ..write('verifiedBy: $verifiedBy, ')
           ..write('createdBy: $createdBy, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt, ')
+          ..write('synced: $synced, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $TreeCreditLedgerTable extends TreeCreditLedger
+    with TableInfo<$TreeCreditLedgerTable, TreeCreditLedgerData> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $TreeCreditLedgerTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _treeIdMeta = const VerificationMeta('treeId');
+  @override
+  late final GeneratedColumn<String> treeId = GeneratedColumn<String>(
+    'tree_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _societyIdMeta = const VerificationMeta(
+    'societyId',
+  );
+  @override
+  late final GeneratedColumn<String> societyId = GeneratedColumn<String>(
+    'society_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _measurementIdMeta = const VerificationMeta(
+    'measurementId',
+  );
+  @override
+  late final GeneratedColumn<String> measurementId = GeneratedColumn<String>(
+    'measurement_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _creditedCo2eKgMeta = const VerificationMeta(
+    'creditedCo2eKg',
+  );
+  @override
+  late final GeneratedColumn<double> creditedCo2eKg = GeneratedColumn<double>(
+    'credited_co2e_kg',
+    aliasedName,
+    false,
+    type: DriftSqlType.double,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _cumulativeCo2eKgMeta = const VerificationMeta(
+    'cumulativeCo2eKg',
+  );
+  @override
+  late final GeneratedColumn<double> cumulativeCo2eKg = GeneratedColumn<double>(
+    'cumulative_co2e_kg',
+    aliasedName,
+    false,
+    type: DriftSqlType.double,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _issuedByMeta = const VerificationMeta(
+    'issuedBy',
+  );
+  @override
+  late final GeneratedColumn<String> issuedBy = GeneratedColumn<String>(
+    'issued_by',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _notesMeta = const VerificationMeta('notes');
+  @override
+  late final GeneratedColumn<String> notes = GeneratedColumn<String>(
+    'notes',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _issuedAtMeta = const VerificationMeta(
+    'issuedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> issuedAt = GeneratedColumn<DateTime>(
+    'issued_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> createdAt = GeneratedColumn<DateTime>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _syncedMeta = const VerificationMeta('synced');
+  @override
+  late final GeneratedColumn<bool> synced = GeneratedColumn<bool>(
+    'synced',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("synced" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    treeId,
+    societyId,
+    measurementId,
+    creditedCo2eKg,
+    cumulativeCo2eKg,
+    issuedBy,
+    notes,
+    issuedAt,
+    createdAt,
+    synced,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'tree_credit_ledger';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<TreeCreditLedgerData> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('tree_id')) {
+      context.handle(
+        _treeIdMeta,
+        treeId.isAcceptableOrUnknown(data['tree_id']!, _treeIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_treeIdMeta);
+    }
+    if (data.containsKey('society_id')) {
+      context.handle(
+        _societyIdMeta,
+        societyId.isAcceptableOrUnknown(data['society_id']!, _societyIdMeta),
+      );
+    }
+    if (data.containsKey('measurement_id')) {
+      context.handle(
+        _measurementIdMeta,
+        measurementId.isAcceptableOrUnknown(
+          data['measurement_id']!,
+          _measurementIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('credited_co2e_kg')) {
+      context.handle(
+        _creditedCo2eKgMeta,
+        creditedCo2eKg.isAcceptableOrUnknown(
+          data['credited_co2e_kg']!,
+          _creditedCo2eKgMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_creditedCo2eKgMeta);
+    }
+    if (data.containsKey('cumulative_co2e_kg')) {
+      context.handle(
+        _cumulativeCo2eKgMeta,
+        cumulativeCo2eKg.isAcceptableOrUnknown(
+          data['cumulative_co2e_kg']!,
+          _cumulativeCo2eKgMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_cumulativeCo2eKgMeta);
+    }
+    if (data.containsKey('issued_by')) {
+      context.handle(
+        _issuedByMeta,
+        issuedBy.isAcceptableOrUnknown(data['issued_by']!, _issuedByMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_issuedByMeta);
+    }
+    if (data.containsKey('notes')) {
+      context.handle(
+        _notesMeta,
+        notes.isAcceptableOrUnknown(data['notes']!, _notesMeta),
+      );
+    }
+    if (data.containsKey('issued_at')) {
+      context.handle(
+        _issuedAtMeta,
+        issuedAt.isAcceptableOrUnknown(data['issued_at']!, _issuedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_issuedAtMeta);
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    if (data.containsKey('synced')) {
+      context.handle(
+        _syncedMeta,
+        synced.isAcceptableOrUnknown(data['synced']!, _syncedMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  TreeCreditLedgerData map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return TreeCreditLedgerData(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      treeId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}tree_id'],
+      )!,
+      societyId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}society_id'],
+      ),
+      measurementId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}measurement_id'],
+      ),
+      creditedCo2eKg: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}credited_co2e_kg'],
+      )!,
+      cumulativeCo2eKg: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}cumulative_co2e_kg'],
+      )!,
+      issuedBy: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}issued_by'],
+      )!,
+      notes: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}notes'],
+      )!,
+      issuedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}issued_at'],
+      )!,
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}created_at'],
+      )!,
+      synced: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}synced'],
+      )!,
+    );
+  }
+
+  @override
+  $TreeCreditLedgerTable createAlias(String alias) {
+    return $TreeCreditLedgerTable(attachedDatabase, alias);
+  }
+}
+
+class TreeCreditLedgerData extends DataClass
+    implements Insertable<TreeCreditLedgerData> {
+  final String id;
+  final String treeId;
+  final String? societyId;
+  final String? measurementId;
+  final double creditedCo2eKg;
+  final double cumulativeCo2eKg;
+  final String issuedBy;
+  final String notes;
+  final DateTime issuedAt;
+  final DateTime createdAt;
+  final bool synced;
+  const TreeCreditLedgerData({
+    required this.id,
+    required this.treeId,
+    this.societyId,
+    this.measurementId,
+    required this.creditedCo2eKg,
+    required this.cumulativeCo2eKg,
+    required this.issuedBy,
+    required this.notes,
+    required this.issuedAt,
+    required this.createdAt,
+    required this.synced,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['tree_id'] = Variable<String>(treeId);
+    if (!nullToAbsent || societyId != null) {
+      map['society_id'] = Variable<String>(societyId);
+    }
+    if (!nullToAbsent || measurementId != null) {
+      map['measurement_id'] = Variable<String>(measurementId);
+    }
+    map['credited_co2e_kg'] = Variable<double>(creditedCo2eKg);
+    map['cumulative_co2e_kg'] = Variable<double>(cumulativeCo2eKg);
+    map['issued_by'] = Variable<String>(issuedBy);
+    map['notes'] = Variable<String>(notes);
+    map['issued_at'] = Variable<DateTime>(issuedAt);
+    map['created_at'] = Variable<DateTime>(createdAt);
+    map['synced'] = Variable<bool>(synced);
+    return map;
+  }
+
+  TreeCreditLedgerCompanion toCompanion(bool nullToAbsent) {
+    return TreeCreditLedgerCompanion(
+      id: Value(id),
+      treeId: Value(treeId),
+      societyId: societyId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(societyId),
+      measurementId: measurementId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(measurementId),
+      creditedCo2eKg: Value(creditedCo2eKg),
+      cumulativeCo2eKg: Value(cumulativeCo2eKg),
+      issuedBy: Value(issuedBy),
+      notes: Value(notes),
+      issuedAt: Value(issuedAt),
+      createdAt: Value(createdAt),
+      synced: Value(synced),
+    );
+  }
+
+  factory TreeCreditLedgerData.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return TreeCreditLedgerData(
+      id: serializer.fromJson<String>(json['id']),
+      treeId: serializer.fromJson<String>(json['treeId']),
+      societyId: serializer.fromJson<String?>(json['societyId']),
+      measurementId: serializer.fromJson<String?>(json['measurementId']),
+      creditedCo2eKg: serializer.fromJson<double>(json['creditedCo2eKg']),
+      cumulativeCo2eKg: serializer.fromJson<double>(json['cumulativeCo2eKg']),
+      issuedBy: serializer.fromJson<String>(json['issuedBy']),
+      notes: serializer.fromJson<String>(json['notes']),
+      issuedAt: serializer.fromJson<DateTime>(json['issuedAt']),
+      createdAt: serializer.fromJson<DateTime>(json['createdAt']),
+      synced: serializer.fromJson<bool>(json['synced']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'treeId': serializer.toJson<String>(treeId),
+      'societyId': serializer.toJson<String?>(societyId),
+      'measurementId': serializer.toJson<String?>(measurementId),
+      'creditedCo2eKg': serializer.toJson<double>(creditedCo2eKg),
+      'cumulativeCo2eKg': serializer.toJson<double>(cumulativeCo2eKg),
+      'issuedBy': serializer.toJson<String>(issuedBy),
+      'notes': serializer.toJson<String>(notes),
+      'issuedAt': serializer.toJson<DateTime>(issuedAt),
+      'createdAt': serializer.toJson<DateTime>(createdAt),
+      'synced': serializer.toJson<bool>(synced),
+    };
+  }
+
+  TreeCreditLedgerData copyWith({
+    String? id,
+    String? treeId,
+    Value<String?> societyId = const Value.absent(),
+    Value<String?> measurementId = const Value.absent(),
+    double? creditedCo2eKg,
+    double? cumulativeCo2eKg,
+    String? issuedBy,
+    String? notes,
+    DateTime? issuedAt,
+    DateTime? createdAt,
+    bool? synced,
+  }) => TreeCreditLedgerData(
+    id: id ?? this.id,
+    treeId: treeId ?? this.treeId,
+    societyId: societyId.present ? societyId.value : this.societyId,
+    measurementId: measurementId.present
+        ? measurementId.value
+        : this.measurementId,
+    creditedCo2eKg: creditedCo2eKg ?? this.creditedCo2eKg,
+    cumulativeCo2eKg: cumulativeCo2eKg ?? this.cumulativeCo2eKg,
+    issuedBy: issuedBy ?? this.issuedBy,
+    notes: notes ?? this.notes,
+    issuedAt: issuedAt ?? this.issuedAt,
+    createdAt: createdAt ?? this.createdAt,
+    synced: synced ?? this.synced,
+  );
+  TreeCreditLedgerData copyWithCompanion(TreeCreditLedgerCompanion data) {
+    return TreeCreditLedgerData(
+      id: data.id.present ? data.id.value : this.id,
+      treeId: data.treeId.present ? data.treeId.value : this.treeId,
+      societyId: data.societyId.present ? data.societyId.value : this.societyId,
+      measurementId: data.measurementId.present
+          ? data.measurementId.value
+          : this.measurementId,
+      creditedCo2eKg: data.creditedCo2eKg.present
+          ? data.creditedCo2eKg.value
+          : this.creditedCo2eKg,
+      cumulativeCo2eKg: data.cumulativeCo2eKg.present
+          ? data.cumulativeCo2eKg.value
+          : this.cumulativeCo2eKg,
+      issuedBy: data.issuedBy.present ? data.issuedBy.value : this.issuedBy,
+      notes: data.notes.present ? data.notes.value : this.notes,
+      issuedAt: data.issuedAt.present ? data.issuedAt.value : this.issuedAt,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+      synced: data.synced.present ? data.synced.value : this.synced,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('TreeCreditLedgerData(')
+          ..write('id: $id, ')
+          ..write('treeId: $treeId, ')
+          ..write('societyId: $societyId, ')
+          ..write('measurementId: $measurementId, ')
+          ..write('creditedCo2eKg: $creditedCo2eKg, ')
+          ..write('cumulativeCo2eKg: $cumulativeCo2eKg, ')
+          ..write('issuedBy: $issuedBy, ')
+          ..write('notes: $notes, ')
+          ..write('issuedAt: $issuedAt, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('synced: $synced')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    treeId,
+    societyId,
+    measurementId,
+    creditedCo2eKg,
+    cumulativeCo2eKg,
+    issuedBy,
+    notes,
+    issuedAt,
+    createdAt,
+    synced,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is TreeCreditLedgerData &&
+          other.id == this.id &&
+          other.treeId == this.treeId &&
+          other.societyId == this.societyId &&
+          other.measurementId == this.measurementId &&
+          other.creditedCo2eKg == this.creditedCo2eKg &&
+          other.cumulativeCo2eKg == this.cumulativeCo2eKg &&
+          other.issuedBy == this.issuedBy &&
+          other.notes == this.notes &&
+          other.issuedAt == this.issuedAt &&
+          other.createdAt == this.createdAt &&
+          other.synced == this.synced);
+}
+
+class TreeCreditLedgerCompanion extends UpdateCompanion<TreeCreditLedgerData> {
+  final Value<String> id;
+  final Value<String> treeId;
+  final Value<String?> societyId;
+  final Value<String?> measurementId;
+  final Value<double> creditedCo2eKg;
+  final Value<double> cumulativeCo2eKg;
+  final Value<String> issuedBy;
+  final Value<String> notes;
+  final Value<DateTime> issuedAt;
+  final Value<DateTime> createdAt;
+  final Value<bool> synced;
+  final Value<int> rowid;
+  const TreeCreditLedgerCompanion({
+    this.id = const Value.absent(),
+    this.treeId = const Value.absent(),
+    this.societyId = const Value.absent(),
+    this.measurementId = const Value.absent(),
+    this.creditedCo2eKg = const Value.absent(),
+    this.cumulativeCo2eKg = const Value.absent(),
+    this.issuedBy = const Value.absent(),
+    this.notes = const Value.absent(),
+    this.issuedAt = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.synced = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  TreeCreditLedgerCompanion.insert({
+    required String id,
+    required String treeId,
+    this.societyId = const Value.absent(),
+    this.measurementId = const Value.absent(),
+    required double creditedCo2eKg,
+    required double cumulativeCo2eKg,
+    required String issuedBy,
+    this.notes = const Value.absent(),
+    required DateTime issuedAt,
+    required DateTime createdAt,
+    this.synced = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       treeId = Value(treeId),
+       creditedCo2eKg = Value(creditedCo2eKg),
+       cumulativeCo2eKg = Value(cumulativeCo2eKg),
+       issuedBy = Value(issuedBy),
+       issuedAt = Value(issuedAt),
+       createdAt = Value(createdAt);
+  static Insertable<TreeCreditLedgerData> custom({
+    Expression<String>? id,
+    Expression<String>? treeId,
+    Expression<String>? societyId,
+    Expression<String>? measurementId,
+    Expression<double>? creditedCo2eKg,
+    Expression<double>? cumulativeCo2eKg,
+    Expression<String>? issuedBy,
+    Expression<String>? notes,
+    Expression<DateTime>? issuedAt,
+    Expression<DateTime>? createdAt,
+    Expression<bool>? synced,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (treeId != null) 'tree_id': treeId,
+      if (societyId != null) 'society_id': societyId,
+      if (measurementId != null) 'measurement_id': measurementId,
+      if (creditedCo2eKg != null) 'credited_co2e_kg': creditedCo2eKg,
+      if (cumulativeCo2eKg != null) 'cumulative_co2e_kg': cumulativeCo2eKg,
+      if (issuedBy != null) 'issued_by': issuedBy,
+      if (notes != null) 'notes': notes,
+      if (issuedAt != null) 'issued_at': issuedAt,
+      if (createdAt != null) 'created_at': createdAt,
+      if (synced != null) 'synced': synced,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  TreeCreditLedgerCompanion copyWith({
+    Value<String>? id,
+    Value<String>? treeId,
+    Value<String?>? societyId,
+    Value<String?>? measurementId,
+    Value<double>? creditedCo2eKg,
+    Value<double>? cumulativeCo2eKg,
+    Value<String>? issuedBy,
+    Value<String>? notes,
+    Value<DateTime>? issuedAt,
+    Value<DateTime>? createdAt,
+    Value<bool>? synced,
+    Value<int>? rowid,
+  }) {
+    return TreeCreditLedgerCompanion(
+      id: id ?? this.id,
+      treeId: treeId ?? this.treeId,
+      societyId: societyId ?? this.societyId,
+      measurementId: measurementId ?? this.measurementId,
+      creditedCo2eKg: creditedCo2eKg ?? this.creditedCo2eKg,
+      cumulativeCo2eKg: cumulativeCo2eKg ?? this.cumulativeCo2eKg,
+      issuedBy: issuedBy ?? this.issuedBy,
+      notes: notes ?? this.notes,
+      issuedAt: issuedAt ?? this.issuedAt,
+      createdAt: createdAt ?? this.createdAt,
+      synced: synced ?? this.synced,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (treeId.present) {
+      map['tree_id'] = Variable<String>(treeId.value);
+    }
+    if (societyId.present) {
+      map['society_id'] = Variable<String>(societyId.value);
+    }
+    if (measurementId.present) {
+      map['measurement_id'] = Variable<String>(measurementId.value);
+    }
+    if (creditedCo2eKg.present) {
+      map['credited_co2e_kg'] = Variable<double>(creditedCo2eKg.value);
+    }
+    if (cumulativeCo2eKg.present) {
+      map['cumulative_co2e_kg'] = Variable<double>(cumulativeCo2eKg.value);
+    }
+    if (issuedBy.present) {
+      map['issued_by'] = Variable<String>(issuedBy.value);
+    }
+    if (notes.present) {
+      map['notes'] = Variable<String>(notes.value);
+    }
+    if (issuedAt.present) {
+      map['issued_at'] = Variable<DateTime>(issuedAt.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<DateTime>(createdAt.value);
+    }
+    if (synced.present) {
+      map['synced'] = Variable<bool>(synced.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('TreeCreditLedgerCompanion(')
+          ..write('id: $id, ')
+          ..write('treeId: $treeId, ')
+          ..write('societyId: $societyId, ')
+          ..write('measurementId: $measurementId, ')
+          ..write('creditedCo2eKg: $creditedCo2eKg, ')
+          ..write('cumulativeCo2eKg: $cumulativeCo2eKg, ')
+          ..write('issuedBy: $issuedBy, ')
+          ..write('notes: $notes, ')
+          ..write('issuedAt: $issuedAt, ')
+          ..write('createdAt: $createdAt, ')
           ..write('synced: $synced, ')
           ..write('rowid: $rowid')
           ..write(')'))
@@ -10843,6 +12916,29 @@ class $PlantationCampaignsTable extends PlantationCampaigns
     requiredDuringInsert: false,
     defaultValue: const Constant(''),
   );
+  static const VerificationMeta _photoUrlMeta = const VerificationMeta(
+    'photoUrl',
+  );
+  @override
+  late final GeneratedColumn<String> photoUrl = GeneratedColumn<String>(
+    'photo_url',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _locationTextMeta = const VerificationMeta(
+    'locationText',
+  );
+  @override
+  late final GeneratedColumn<String> locationText = GeneratedColumn<String>(
+    'location_text',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
   static const VerificationMeta _targetTreesMeta = const VerificationMeta(
     'targetTrees',
   );
@@ -10952,6 +13048,8 @@ class $PlantationCampaignsTable extends PlantationCampaigns
     areaId,
     title,
     description,
+    photoUrl,
+    locationText,
     targetTrees,
     plantedTrees,
     startDate,
@@ -11007,6 +13105,21 @@ class $PlantationCampaignsTable extends PlantationCampaigns
         description.isAcceptableOrUnknown(
           data['description']!,
           _descriptionMeta,
+        ),
+      );
+    }
+    if (data.containsKey('photo_url')) {
+      context.handle(
+        _photoUrlMeta,
+        photoUrl.isAcceptableOrUnknown(data['photo_url']!, _photoUrlMeta),
+      );
+    }
+    if (data.containsKey('location_text')) {
+      context.handle(
+        _locationTextMeta,
+        locationText.isAcceptableOrUnknown(
+          data['location_text']!,
+          _locationTextMeta,
         ),
       );
     }
@@ -11109,6 +13222,14 @@ class $PlantationCampaignsTable extends PlantationCampaigns
         DriftSqlType.string,
         data['${effectivePrefix}description'],
       )!,
+      photoUrl: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}photo_url'],
+      ),
+      locationText: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}location_text'],
+      )!,
       targetTrees: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}target_trees'],
@@ -11161,6 +13282,8 @@ class PlantationCampaign extends DataClass
   final String? areaId;
   final String title;
   final String description;
+  final String? photoUrl;
+  final String locationText;
   final int targetTrees;
   final int plantedTrees;
   final DateTime startDate;
@@ -11176,6 +13299,8 @@ class PlantationCampaign extends DataClass
     this.areaId,
     required this.title,
     required this.description,
+    this.photoUrl,
+    required this.locationText,
     required this.targetTrees,
     required this.plantedTrees,
     required this.startDate,
@@ -11196,6 +13321,10 @@ class PlantationCampaign extends DataClass
     }
     map['title'] = Variable<String>(title);
     map['description'] = Variable<String>(description);
+    if (!nullToAbsent || photoUrl != null) {
+      map['photo_url'] = Variable<String>(photoUrl);
+    }
+    map['location_text'] = Variable<String>(locationText);
     map['target_trees'] = Variable<int>(targetTrees);
     map['planted_trees'] = Variable<int>(plantedTrees);
     map['start_date'] = Variable<DateTime>(startDate);
@@ -11217,6 +13346,10 @@ class PlantationCampaign extends DataClass
           : Value(areaId),
       title: Value(title),
       description: Value(description),
+      photoUrl: photoUrl == null && nullToAbsent
+          ? const Value.absent()
+          : Value(photoUrl),
+      locationText: Value(locationText),
       targetTrees: Value(targetTrees),
       plantedTrees: Value(plantedTrees),
       startDate: Value(startDate),
@@ -11240,6 +13373,8 @@ class PlantationCampaign extends DataClass
       areaId: serializer.fromJson<String?>(json['areaId']),
       title: serializer.fromJson<String>(json['title']),
       description: serializer.fromJson<String>(json['description']),
+      photoUrl: serializer.fromJson<String?>(json['photoUrl']),
+      locationText: serializer.fromJson<String>(json['locationText']),
       targetTrees: serializer.fromJson<int>(json['targetTrees']),
       plantedTrees: serializer.fromJson<int>(json['plantedTrees']),
       startDate: serializer.fromJson<DateTime>(json['startDate']),
@@ -11260,6 +13395,8 @@ class PlantationCampaign extends DataClass
       'areaId': serializer.toJson<String?>(areaId),
       'title': serializer.toJson<String>(title),
       'description': serializer.toJson<String>(description),
+      'photoUrl': serializer.toJson<String?>(photoUrl),
+      'locationText': serializer.toJson<String>(locationText),
       'targetTrees': serializer.toJson<int>(targetTrees),
       'plantedTrees': serializer.toJson<int>(plantedTrees),
       'startDate': serializer.toJson<DateTime>(startDate),
@@ -11278,6 +13415,8 @@ class PlantationCampaign extends DataClass
     Value<String?> areaId = const Value.absent(),
     String? title,
     String? description,
+    Value<String?> photoUrl = const Value.absent(),
+    String? locationText,
     int? targetTrees,
     int? plantedTrees,
     DateTime? startDate,
@@ -11293,6 +13432,8 @@ class PlantationCampaign extends DataClass
     areaId: areaId.present ? areaId.value : this.areaId,
     title: title ?? this.title,
     description: description ?? this.description,
+    photoUrl: photoUrl.present ? photoUrl.value : this.photoUrl,
+    locationText: locationText ?? this.locationText,
     targetTrees: targetTrees ?? this.targetTrees,
     plantedTrees: plantedTrees ?? this.plantedTrees,
     startDate: startDate ?? this.startDate,
@@ -11312,6 +13453,10 @@ class PlantationCampaign extends DataClass
       description: data.description.present
           ? data.description.value
           : this.description,
+      photoUrl: data.photoUrl.present ? data.photoUrl.value : this.photoUrl,
+      locationText: data.locationText.present
+          ? data.locationText.value
+          : this.locationText,
       targetTrees: data.targetTrees.present
           ? data.targetTrees.value
           : this.targetTrees,
@@ -11336,6 +13481,8 @@ class PlantationCampaign extends DataClass
           ..write('areaId: $areaId, ')
           ..write('title: $title, ')
           ..write('description: $description, ')
+          ..write('photoUrl: $photoUrl, ')
+          ..write('locationText: $locationText, ')
           ..write('targetTrees: $targetTrees, ')
           ..write('plantedTrees: $plantedTrees, ')
           ..write('startDate: $startDate, ')
@@ -11356,6 +13503,8 @@ class PlantationCampaign extends DataClass
     areaId,
     title,
     description,
+    photoUrl,
+    locationText,
     targetTrees,
     plantedTrees,
     startDate,
@@ -11375,6 +13524,8 @@ class PlantationCampaign extends DataClass
           other.areaId == this.areaId &&
           other.title == this.title &&
           other.description == this.description &&
+          other.photoUrl == this.photoUrl &&
+          other.locationText == this.locationText &&
           other.targetTrees == this.targetTrees &&
           other.plantedTrees == this.plantedTrees &&
           other.startDate == this.startDate &&
@@ -11392,6 +13543,8 @@ class PlantationCampaignsCompanion extends UpdateCompanion<PlantationCampaign> {
   final Value<String?> areaId;
   final Value<String> title;
   final Value<String> description;
+  final Value<String?> photoUrl;
+  final Value<String> locationText;
   final Value<int> targetTrees;
   final Value<int> plantedTrees;
   final Value<DateTime> startDate;
@@ -11408,6 +13561,8 @@ class PlantationCampaignsCompanion extends UpdateCompanion<PlantationCampaign> {
     this.areaId = const Value.absent(),
     this.title = const Value.absent(),
     this.description = const Value.absent(),
+    this.photoUrl = const Value.absent(),
+    this.locationText = const Value.absent(),
     this.targetTrees = const Value.absent(),
     this.plantedTrees = const Value.absent(),
     this.startDate = const Value.absent(),
@@ -11425,6 +13580,8 @@ class PlantationCampaignsCompanion extends UpdateCompanion<PlantationCampaign> {
     this.areaId = const Value.absent(),
     required String title,
     this.description = const Value.absent(),
+    this.photoUrl = const Value.absent(),
+    this.locationText = const Value.absent(),
     this.targetTrees = const Value.absent(),
     this.plantedTrees = const Value.absent(),
     required DateTime startDate,
@@ -11449,6 +13606,8 @@ class PlantationCampaignsCompanion extends UpdateCompanion<PlantationCampaign> {
     Expression<String>? areaId,
     Expression<String>? title,
     Expression<String>? description,
+    Expression<String>? photoUrl,
+    Expression<String>? locationText,
     Expression<int>? targetTrees,
     Expression<int>? plantedTrees,
     Expression<DateTime>? startDate,
@@ -11466,6 +13625,8 @@ class PlantationCampaignsCompanion extends UpdateCompanion<PlantationCampaign> {
       if (areaId != null) 'area_id': areaId,
       if (title != null) 'title': title,
       if (description != null) 'description': description,
+      if (photoUrl != null) 'photo_url': photoUrl,
+      if (locationText != null) 'location_text': locationText,
       if (targetTrees != null) 'target_trees': targetTrees,
       if (plantedTrees != null) 'planted_trees': plantedTrees,
       if (startDate != null) 'start_date': startDate,
@@ -11485,6 +13646,8 @@ class PlantationCampaignsCompanion extends UpdateCompanion<PlantationCampaign> {
     Value<String?>? areaId,
     Value<String>? title,
     Value<String>? description,
+    Value<String?>? photoUrl,
+    Value<String>? locationText,
     Value<int>? targetTrees,
     Value<int>? plantedTrees,
     Value<DateTime>? startDate,
@@ -11502,6 +13665,8 @@ class PlantationCampaignsCompanion extends UpdateCompanion<PlantationCampaign> {
       areaId: areaId ?? this.areaId,
       title: title ?? this.title,
       description: description ?? this.description,
+      photoUrl: photoUrl ?? this.photoUrl,
+      locationText: locationText ?? this.locationText,
       targetTrees: targetTrees ?? this.targetTrees,
       plantedTrees: plantedTrees ?? this.plantedTrees,
       startDate: startDate ?? this.startDate,
@@ -11532,6 +13697,12 @@ class PlantationCampaignsCompanion extends UpdateCompanion<PlantationCampaign> {
     }
     if (description.present) {
       map['description'] = Variable<String>(description.value);
+    }
+    if (photoUrl.present) {
+      map['photo_url'] = Variable<String>(photoUrl.value);
+    }
+    if (locationText.present) {
+      map['location_text'] = Variable<String>(locationText.value);
     }
     if (targetTrees.present) {
       map['target_trees'] = Variable<int>(targetTrees.value);
@@ -11574,6 +13745,8 @@ class PlantationCampaignsCompanion extends UpdateCompanion<PlantationCampaign> {
           ..write('areaId: $areaId, ')
           ..write('title: $title, ')
           ..write('description: $description, ')
+          ..write('photoUrl: $photoUrl, ')
+          ..write('locationText: $locationText, ')
           ..write('targetTrees: $targetTrees, ')
           ..write('plantedTrees: $plantedTrees, ')
           ..write('startDate: $startDate, ')
@@ -24444,10 +26617,15 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $SpeciesTableTable speciesTable = $SpeciesTableTable(this);
   late final $TreesTable trees = $TreesTable(this);
   late final $TreeRequestsTable treeRequests = $TreeRequestsTable(this);
+  late final $TreeReverificationsTable treeReverifications =
+      $TreeReverificationsTable(this);
   late final $TreeInspectionsTable treeInspections = $TreeInspectionsTable(
     this,
   );
   late final $MeasurementsTable measurements = $MeasurementsTable(this);
+  late final $TreeCreditLedgerTable treeCreditLedger = $TreeCreditLedgerTable(
+    this,
+  );
   late final $CarbonCalculationsTable carbonCalculations =
       $CarbonCalculationsTable(this);
   late final $PlantationCampaignsTable plantationCampaigns =
@@ -24492,8 +26670,10 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     speciesTable,
     trees,
     treeRequests,
+    treeReverifications,
     treeInspections,
     measurements,
+    treeCreditLedger,
     carbonCalculations,
     plantationCampaigns,
     treeAdoptions,
@@ -24525,6 +26705,7 @@ typedef $$PoolsTableCreateCompanionBuilder =
       Value<String> country,
       required DateTime createdAt,
       required DateTime updatedAt,
+      Value<DateTime?> archivedAt,
       Value<bool> synced,
       Value<int> rowid,
     });
@@ -24536,6 +26717,7 @@ typedef $$PoolsTableUpdateCompanionBuilder =
       Value<String> country,
       Value<DateTime> createdAt,
       Value<DateTime> updatedAt,
+      Value<DateTime?> archivedAt,
       Value<bool> synced,
       Value<int> rowid,
     });
@@ -24575,6 +26757,11 @@ class $$PoolsTableFilterComposer extends Composer<_$AppDatabase, $PoolsTable> {
 
   ColumnFilters<DateTime> get updatedAt => $composableBuilder(
     column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get archivedAt => $composableBuilder(
+    column: $table.archivedAt,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -24623,6 +26810,11 @@ class $$PoolsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<DateTime> get archivedAt => $composableBuilder(
+    column: $table.archivedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<bool> get synced => $composableBuilder(
     column: $table.synced,
     builder: (column) => ColumnOrderings(column),
@@ -24655,6 +26847,11 @@ class $$PoolsTableAnnotationComposer
 
   GeneratedColumn<DateTime> get updatedAt =>
       $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get archivedAt => $composableBuilder(
+    column: $table.archivedAt,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<bool> get synced =>
       $composableBuilder(column: $table.synced, builder: (column) => column);
@@ -24694,6 +26891,7 @@ class $$PoolsTableTableManager
                 Value<String> country = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
                 Value<DateTime> updatedAt = const Value.absent(),
+                Value<DateTime?> archivedAt = const Value.absent(),
                 Value<bool> synced = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => PoolsCompanion(
@@ -24703,6 +26901,7 @@ class $$PoolsTableTableManager
                 country: country,
                 createdAt: createdAt,
                 updatedAt: updatedAt,
+                archivedAt: archivedAt,
                 synced: synced,
                 rowid: rowid,
               ),
@@ -24714,6 +26913,7 @@ class $$PoolsTableTableManager
                 Value<String> country = const Value.absent(),
                 required DateTime createdAt,
                 required DateTime updatedAt,
+                Value<DateTime?> archivedAt = const Value.absent(),
                 Value<bool> synced = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => PoolsCompanion.insert(
@@ -24723,6 +26923,7 @@ class $$PoolsTableTableManager
                 country: country,
                 createdAt: createdAt,
                 updatedAt: updatedAt,
+                archivedAt: archivedAt,
                 synced: synced,
                 rowid: rowid,
               ),
@@ -24763,7 +26964,10 @@ typedef $$SocietiesTableCreateCompanionBuilder =
       Value<String?> poolId,
       required String name,
       required String city,
+      Value<String> region,
+      Value<String> district,
       Value<String> country,
+      Value<bool> isGovernmentRegion,
       required String inviteCode,
       Value<String> status,
       Value<DateTime?> deletedAt,
@@ -24778,7 +26982,10 @@ typedef $$SocietiesTableUpdateCompanionBuilder =
       Value<String?> poolId,
       Value<String> name,
       Value<String> city,
+      Value<String> region,
+      Value<String> district,
       Value<String> country,
+      Value<bool> isGovernmentRegion,
       Value<String> inviteCode,
       Value<String> status,
       Value<DateTime?> deletedAt,
@@ -24817,8 +27024,23 @@ class $$SocietiesTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
+  ColumnFilters<String> get region => $composableBuilder(
+    column: $table.region,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get district => $composableBuilder(
+    column: $table.district,
+    builder: (column) => ColumnFilters(column),
+  );
+
   ColumnFilters<String> get country => $composableBuilder(
     column: $table.country,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get isGovernmentRegion => $composableBuilder(
+    column: $table.isGovernmentRegion,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -24882,8 +27104,23 @@ class $$SocietiesTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get region => $composableBuilder(
+    column: $table.region,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get district => $composableBuilder(
+    column: $table.district,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get country => $composableBuilder(
     column: $table.country,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get isGovernmentRegion => $composableBuilder(
+    column: $table.isGovernmentRegion,
     builder: (column) => ColumnOrderings(column),
   );
 
@@ -24939,8 +27176,19 @@ class $$SocietiesTableAnnotationComposer
   GeneratedColumn<String> get city =>
       $composableBuilder(column: $table.city, builder: (column) => column);
 
+  GeneratedColumn<String> get region =>
+      $composableBuilder(column: $table.region, builder: (column) => column);
+
+  GeneratedColumn<String> get district =>
+      $composableBuilder(column: $table.district, builder: (column) => column);
+
   GeneratedColumn<String> get country =>
       $composableBuilder(column: $table.country, builder: (column) => column);
+
+  GeneratedColumn<bool> get isGovernmentRegion => $composableBuilder(
+    column: $table.isGovernmentRegion,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<String> get inviteCode => $composableBuilder(
     column: $table.inviteCode,
@@ -24995,7 +27243,10 @@ class $$SocietiesTableTableManager
                 Value<String?> poolId = const Value.absent(),
                 Value<String> name = const Value.absent(),
                 Value<String> city = const Value.absent(),
+                Value<String> region = const Value.absent(),
+                Value<String> district = const Value.absent(),
                 Value<String> country = const Value.absent(),
+                Value<bool> isGovernmentRegion = const Value.absent(),
                 Value<String> inviteCode = const Value.absent(),
                 Value<String> status = const Value.absent(),
                 Value<DateTime?> deletedAt = const Value.absent(),
@@ -25008,7 +27259,10 @@ class $$SocietiesTableTableManager
                 poolId: poolId,
                 name: name,
                 city: city,
+                region: region,
+                district: district,
                 country: country,
+                isGovernmentRegion: isGovernmentRegion,
                 inviteCode: inviteCode,
                 status: status,
                 deletedAt: deletedAt,
@@ -25023,7 +27277,10 @@ class $$SocietiesTableTableManager
                 Value<String?> poolId = const Value.absent(),
                 required String name,
                 required String city,
+                Value<String> region = const Value.absent(),
+                Value<String> district = const Value.absent(),
                 Value<String> country = const Value.absent(),
+                Value<bool> isGovernmentRegion = const Value.absent(),
                 required String inviteCode,
                 Value<String> status = const Value.absent(),
                 Value<DateTime?> deletedAt = const Value.absent(),
@@ -25036,7 +27293,10 @@ class $$SocietiesTableTableManager
                 poolId: poolId,
                 name: name,
                 city: city,
+                region: region,
+                district: district,
                 country: country,
+                isGovernmentRegion: isGovernmentRegion,
                 inviteCode: inviteCode,
                 status: status,
                 deletedAt: deletedAt,
@@ -25092,6 +27352,10 @@ typedef $$UsersTableCreateCompanionBuilder =
       Value<String> businessType,
       Value<String> buyerType,
       Value<String> country,
+      Value<String> region,
+      Value<String> district,
+      Value<String> city,
+      Value<String> jurisdictionType,
       Value<String> address,
       Value<String> contactPerson,
       Value<bool> buyerVerified,
@@ -25119,6 +27383,10 @@ typedef $$UsersTableUpdateCompanionBuilder =
       Value<String> businessType,
       Value<String> buyerType,
       Value<String> country,
+      Value<String> region,
+      Value<String> district,
+      Value<String> city,
+      Value<String> jurisdictionType,
       Value<String> address,
       Value<String> contactPerson,
       Value<bool> buyerVerified,
@@ -25206,6 +27474,26 @@ class $$UsersTableFilterComposer extends Composer<_$AppDatabase, $UsersTable> {
 
   ColumnFilters<String> get country => $composableBuilder(
     column: $table.country,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get region => $composableBuilder(
+    column: $table.region,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get district => $composableBuilder(
+    column: $table.district,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get city => $composableBuilder(
+    column: $table.city,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get jurisdictionType => $composableBuilder(
+    column: $table.jurisdictionType,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -25334,6 +27622,26 @@ class $$UsersTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get region => $composableBuilder(
+    column: $table.region,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get district => $composableBuilder(
+    column: $table.district,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get city => $composableBuilder(
+    column: $table.city,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get jurisdictionType => $composableBuilder(
+    column: $table.jurisdictionType,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get address => $composableBuilder(
     column: $table.address,
     builder: (column) => ColumnOrderings(column),
@@ -25439,6 +27747,20 @@ class $$UsersTableAnnotationComposer
   GeneratedColumn<String> get country =>
       $composableBuilder(column: $table.country, builder: (column) => column);
 
+  GeneratedColumn<String> get region =>
+      $composableBuilder(column: $table.region, builder: (column) => column);
+
+  GeneratedColumn<String> get district =>
+      $composableBuilder(column: $table.district, builder: (column) => column);
+
+  GeneratedColumn<String> get city =>
+      $composableBuilder(column: $table.city, builder: (column) => column);
+
+  GeneratedColumn<String> get jurisdictionType => $composableBuilder(
+    column: $table.jurisdictionType,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<String> get address =>
       $composableBuilder(column: $table.address, builder: (column) => column);
 
@@ -25519,6 +27841,10 @@ class $$UsersTableTableManager
                 Value<String> businessType = const Value.absent(),
                 Value<String> buyerType = const Value.absent(),
                 Value<String> country = const Value.absent(),
+                Value<String> region = const Value.absent(),
+                Value<String> district = const Value.absent(),
+                Value<String> city = const Value.absent(),
+                Value<String> jurisdictionType = const Value.absent(),
                 Value<String> address = const Value.absent(),
                 Value<String> contactPerson = const Value.absent(),
                 Value<bool> buyerVerified = const Value.absent(),
@@ -25544,6 +27870,10 @@ class $$UsersTableTableManager
                 businessType: businessType,
                 buyerType: buyerType,
                 country: country,
+                region: region,
+                district: district,
+                city: city,
+                jurisdictionType: jurisdictionType,
                 address: address,
                 contactPerson: contactPerson,
                 buyerVerified: buyerVerified,
@@ -25571,6 +27901,10 @@ class $$UsersTableTableManager
                 Value<String> businessType = const Value.absent(),
                 Value<String> buyerType = const Value.absent(),
                 Value<String> country = const Value.absent(),
+                Value<String> region = const Value.absent(),
+                Value<String> district = const Value.absent(),
+                Value<String> city = const Value.absent(),
+                Value<String> jurisdictionType = const Value.absent(),
                 Value<String> address = const Value.absent(),
                 Value<String> contactPerson = const Value.absent(),
                 Value<bool> buyerVerified = const Value.absent(),
@@ -25596,6 +27930,10 @@ class $$UsersTableTableManager
                 businessType: businessType,
                 buyerType: buyerType,
                 country: country,
+                region: region,
+                district: district,
+                city: city,
+                jurisdictionType: jurisdictionType,
                 address: address,
                 contactPerson: contactPerson,
                 buyerVerified: buyerVerified,
@@ -27203,6 +29541,8 @@ typedef $$TreesTableCreateCompanionBuilder =
       Value<String> healthStatus,
       Value<String> verificationStatus,
       Value<String?> verifiedBy,
+      Value<DateTime?> lastMeasuredAt,
+      Value<DateTime?> nextDueAt,
       Value<bool> isUnsupportedForm,
       Value<bool> isDemoData,
       Value<DateTime?> deletedAt,
@@ -27231,6 +29571,8 @@ typedef $$TreesTableUpdateCompanionBuilder =
       Value<String> healthStatus,
       Value<String> verificationStatus,
       Value<String?> verifiedBy,
+      Value<DateTime?> lastMeasuredAt,
+      Value<DateTime?> nextDueAt,
       Value<bool> isUnsupportedForm,
       Value<bool> isDemoData,
       Value<DateTime?> deletedAt,
@@ -27331,6 +29673,16 @@ class $$TreesTableFilterComposer extends Composer<_$AppDatabase, $TreesTable> {
 
   ColumnFilters<String> get verifiedBy => $composableBuilder(
     column: $table.verifiedBy,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get lastMeasuredAt => $composableBuilder(
+    column: $table.lastMeasuredAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get nextDueAt => $composableBuilder(
+    column: $table.nextDueAt,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -27464,6 +29816,16 @@ class $$TreesTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<DateTime> get lastMeasuredAt => $composableBuilder(
+    column: $table.lastMeasuredAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get nextDueAt => $composableBuilder(
+    column: $table.nextDueAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<bool> get isUnsupportedForm => $composableBuilder(
     column: $table.isUnsupportedForm,
     builder: (column) => ColumnOrderings(column),
@@ -27572,6 +29934,14 @@ class $$TreesTableAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<DateTime> get lastMeasuredAt => $composableBuilder(
+    column: $table.lastMeasuredAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<DateTime> get nextDueAt =>
+      $composableBuilder(column: $table.nextDueAt, builder: (column) => column);
+
   GeneratedColumn<bool> get isUnsupportedForm => $composableBuilder(
     column: $table.isUnsupportedForm,
     builder: (column) => column,
@@ -27643,6 +30013,8 @@ class $$TreesTableTableManager
                 Value<String> healthStatus = const Value.absent(),
                 Value<String> verificationStatus = const Value.absent(),
                 Value<String?> verifiedBy = const Value.absent(),
+                Value<DateTime?> lastMeasuredAt = const Value.absent(),
+                Value<DateTime?> nextDueAt = const Value.absent(),
                 Value<bool> isUnsupportedForm = const Value.absent(),
                 Value<bool> isDemoData = const Value.absent(),
                 Value<DateTime?> deletedAt = const Value.absent(),
@@ -27669,6 +30041,8 @@ class $$TreesTableTableManager
                 healthStatus: healthStatus,
                 verificationStatus: verificationStatus,
                 verifiedBy: verifiedBy,
+                lastMeasuredAt: lastMeasuredAt,
+                nextDueAt: nextDueAt,
                 isUnsupportedForm: isUnsupportedForm,
                 isDemoData: isDemoData,
                 deletedAt: deletedAt,
@@ -27697,6 +30071,8 @@ class $$TreesTableTableManager
                 Value<String> healthStatus = const Value.absent(),
                 Value<String> verificationStatus = const Value.absent(),
                 Value<String?> verifiedBy = const Value.absent(),
+                Value<DateTime?> lastMeasuredAt = const Value.absent(),
+                Value<DateTime?> nextDueAt = const Value.absent(),
                 Value<bool> isUnsupportedForm = const Value.absent(),
                 Value<bool> isDemoData = const Value.absent(),
                 Value<DateTime?> deletedAt = const Value.absent(),
@@ -27723,6 +30099,8 @@ class $$TreesTableTableManager
                 healthStatus: healthStatus,
                 verificationStatus: verificationStatus,
                 verifiedBy: verifiedBy,
+                lastMeasuredAt: lastMeasuredAt,
+                nextDueAt: nextDueAt,
                 isUnsupportedForm: isUnsupportedForm,
                 isDemoData: isDemoData,
                 deletedAt: deletedAt,
@@ -28332,6 +30710,412 @@ typedef $$TreeRequestsTableProcessedTableManager =
       TreeRequest,
       PrefetchHooks Function()
     >;
+typedef $$TreeReverificationsTableCreateCompanionBuilder =
+    TreeReverificationsCompanion Function({
+      required String id,
+      required String treeId,
+      required String societyId,
+      Value<String?> requestedBy,
+      Value<String> reason,
+      Value<String> status,
+      Value<String?> photoUrl,
+      Value<double?> circumferenceCm,
+      Value<double?> heightM,
+      Value<String> officerNotes,
+      Value<String?> reviewedBy,
+      required DateTime createdAt,
+      required DateTime updatedAt,
+      Value<bool> synced,
+      Value<int> rowid,
+    });
+typedef $$TreeReverificationsTableUpdateCompanionBuilder =
+    TreeReverificationsCompanion Function({
+      Value<String> id,
+      Value<String> treeId,
+      Value<String> societyId,
+      Value<String?> requestedBy,
+      Value<String> reason,
+      Value<String> status,
+      Value<String?> photoUrl,
+      Value<double?> circumferenceCm,
+      Value<double?> heightM,
+      Value<String> officerNotes,
+      Value<String?> reviewedBy,
+      Value<DateTime> createdAt,
+      Value<DateTime> updatedAt,
+      Value<bool> synced,
+      Value<int> rowid,
+    });
+
+class $$TreeReverificationsTableFilterComposer
+    extends Composer<_$AppDatabase, $TreeReverificationsTable> {
+  $$TreeReverificationsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get treeId => $composableBuilder(
+    column: $table.treeId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get societyId => $composableBuilder(
+    column: $table.societyId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get requestedBy => $composableBuilder(
+    column: $table.requestedBy,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get reason => $composableBuilder(
+    column: $table.reason,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get photoUrl => $composableBuilder(
+    column: $table.photoUrl,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get circumferenceCm => $composableBuilder(
+    column: $table.circumferenceCm,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get heightM => $composableBuilder(
+    column: $table.heightM,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get officerNotes => $composableBuilder(
+    column: $table.officerNotes,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get reviewedBy => $composableBuilder(
+    column: $table.reviewedBy,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get synced => $composableBuilder(
+    column: $table.synced,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$TreeReverificationsTableOrderingComposer
+    extends Composer<_$AppDatabase, $TreeReverificationsTable> {
+  $$TreeReverificationsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get treeId => $composableBuilder(
+    column: $table.treeId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get societyId => $composableBuilder(
+    column: $table.societyId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get requestedBy => $composableBuilder(
+    column: $table.requestedBy,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get reason => $composableBuilder(
+    column: $table.reason,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get photoUrl => $composableBuilder(
+    column: $table.photoUrl,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get circumferenceCm => $composableBuilder(
+    column: $table.circumferenceCm,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get heightM => $composableBuilder(
+    column: $table.heightM,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get officerNotes => $composableBuilder(
+    column: $table.officerNotes,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get reviewedBy => $composableBuilder(
+    column: $table.reviewedBy,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get synced => $composableBuilder(
+    column: $table.synced,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$TreeReverificationsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $TreeReverificationsTable> {
+  $$TreeReverificationsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get treeId =>
+      $composableBuilder(column: $table.treeId, builder: (column) => column);
+
+  GeneratedColumn<String> get societyId =>
+      $composableBuilder(column: $table.societyId, builder: (column) => column);
+
+  GeneratedColumn<String> get requestedBy => $composableBuilder(
+    column: $table.requestedBy,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get reason =>
+      $composableBuilder(column: $table.reason, builder: (column) => column);
+
+  GeneratedColumn<String> get status =>
+      $composableBuilder(column: $table.status, builder: (column) => column);
+
+  GeneratedColumn<String> get photoUrl =>
+      $composableBuilder(column: $table.photoUrl, builder: (column) => column);
+
+  GeneratedColumn<double> get circumferenceCm => $composableBuilder(
+    column: $table.circumferenceCm,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get heightM =>
+      $composableBuilder(column: $table.heightM, builder: (column) => column);
+
+  GeneratedColumn<String> get officerNotes => $composableBuilder(
+    column: $table.officerNotes,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get reviewedBy => $composableBuilder(
+    column: $table.reviewedBy,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<DateTime> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+
+  GeneratedColumn<bool> get synced =>
+      $composableBuilder(column: $table.synced, builder: (column) => column);
+}
+
+class $$TreeReverificationsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $TreeReverificationsTable,
+          TreeReverification,
+          $$TreeReverificationsTableFilterComposer,
+          $$TreeReverificationsTableOrderingComposer,
+          $$TreeReverificationsTableAnnotationComposer,
+          $$TreeReverificationsTableCreateCompanionBuilder,
+          $$TreeReverificationsTableUpdateCompanionBuilder,
+          (
+            TreeReverification,
+            BaseReferences<
+              _$AppDatabase,
+              $TreeReverificationsTable,
+              TreeReverification
+            >,
+          ),
+          TreeReverification,
+          PrefetchHooks Function()
+        > {
+  $$TreeReverificationsTableTableManager(
+    _$AppDatabase db,
+    $TreeReverificationsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$TreeReverificationsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$TreeReverificationsTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$TreeReverificationsTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> treeId = const Value.absent(),
+                Value<String> societyId = const Value.absent(),
+                Value<String?> requestedBy = const Value.absent(),
+                Value<String> reason = const Value.absent(),
+                Value<String> status = const Value.absent(),
+                Value<String?> photoUrl = const Value.absent(),
+                Value<double?> circumferenceCm = const Value.absent(),
+                Value<double?> heightM = const Value.absent(),
+                Value<String> officerNotes = const Value.absent(),
+                Value<String?> reviewedBy = const Value.absent(),
+                Value<DateTime> createdAt = const Value.absent(),
+                Value<DateTime> updatedAt = const Value.absent(),
+                Value<bool> synced = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => TreeReverificationsCompanion(
+                id: id,
+                treeId: treeId,
+                societyId: societyId,
+                requestedBy: requestedBy,
+                reason: reason,
+                status: status,
+                photoUrl: photoUrl,
+                circumferenceCm: circumferenceCm,
+                heightM: heightM,
+                officerNotes: officerNotes,
+                reviewedBy: reviewedBy,
+                createdAt: createdAt,
+                updatedAt: updatedAt,
+                synced: synced,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required String treeId,
+                required String societyId,
+                Value<String?> requestedBy = const Value.absent(),
+                Value<String> reason = const Value.absent(),
+                Value<String> status = const Value.absent(),
+                Value<String?> photoUrl = const Value.absent(),
+                Value<double?> circumferenceCm = const Value.absent(),
+                Value<double?> heightM = const Value.absent(),
+                Value<String> officerNotes = const Value.absent(),
+                Value<String?> reviewedBy = const Value.absent(),
+                required DateTime createdAt,
+                required DateTime updatedAt,
+                Value<bool> synced = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => TreeReverificationsCompanion.insert(
+                id: id,
+                treeId: treeId,
+                societyId: societyId,
+                requestedBy: requestedBy,
+                reason: reason,
+                status: status,
+                photoUrl: photoUrl,
+                circumferenceCm: circumferenceCm,
+                heightM: heightM,
+                officerNotes: officerNotes,
+                reviewedBy: reviewedBy,
+                createdAt: createdAt,
+                updatedAt: updatedAt,
+                synced: synced,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$TreeReverificationsTable, TreeReverification>(
+                    table,
+                  ),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $TreeReverificationsTable,
+                    TreeReverification
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$TreeReverificationsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $TreeReverificationsTable,
+      TreeReverification,
+      $$TreeReverificationsTableFilterComposer,
+      $$TreeReverificationsTableOrderingComposer,
+      $$TreeReverificationsTableAnnotationComposer,
+      $$TreeReverificationsTableCreateCompanionBuilder,
+      $$TreeReverificationsTableUpdateCompanionBuilder,
+      (
+        TreeReverification,
+        BaseReferences<
+          _$AppDatabase,
+          $TreeReverificationsTable,
+          TreeReverification
+        >,
+      ),
+      TreeReverification,
+      PrefetchHooks Function()
+    >;
 typedef $$TreeInspectionsTableCreateCompanionBuilder =
     TreeInspectionsCompanion Function({
       required String id,
@@ -28732,6 +31516,8 @@ typedef $$MeasurementsTableCreateCompanionBuilder =
       Value<String> paramsJson,
       Value<String> flag,
       Value<String?> flagReason,
+      Value<String> status,
+      Value<String> submittedBy,
       Value<String?> verifiedBy,
       required String createdBy,
       required DateTime createdAt,
@@ -28760,6 +31546,8 @@ typedef $$MeasurementsTableUpdateCompanionBuilder =
       Value<String> paramsJson,
       Value<String> flag,
       Value<String?> flagReason,
+      Value<String> status,
+      Value<String> submittedBy,
       Value<String?> verifiedBy,
       Value<String> createdBy,
       Value<DateTime> createdAt,
@@ -28869,6 +31657,16 @@ class $$MeasurementsTableFilterComposer
 
   ColumnFilters<String> get flagReason => $composableBuilder(
     column: $table.flagReason,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get submittedBy => $composableBuilder(
+    column: $table.submittedBy,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -29002,6 +31800,16 @@ class $$MeasurementsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get submittedBy => $composableBuilder(
+    column: $table.submittedBy,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get verifiedBy => $composableBuilder(
     column: $table.verifiedBy,
     builder: (column) => ColumnOrderings(column),
@@ -29104,6 +31912,14 @@ class $$MeasurementsTableAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<String> get status =>
+      $composableBuilder(column: $table.status, builder: (column) => column);
+
+  GeneratedColumn<String> get submittedBy => $composableBuilder(
+    column: $table.submittedBy,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<String> get verifiedBy => $composableBuilder(
     column: $table.verifiedBy,
     builder: (column) => column,
@@ -29172,6 +31988,8 @@ class $$MeasurementsTableTableManager
                 Value<String> paramsJson = const Value.absent(),
                 Value<String> flag = const Value.absent(),
                 Value<String?> flagReason = const Value.absent(),
+                Value<String> status = const Value.absent(),
+                Value<String> submittedBy = const Value.absent(),
                 Value<String?> verifiedBy = const Value.absent(),
                 Value<String> createdBy = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
@@ -29198,6 +32016,8 @@ class $$MeasurementsTableTableManager
                 paramsJson: paramsJson,
                 flag: flag,
                 flagReason: flagReason,
+                status: status,
+                submittedBy: submittedBy,
                 verifiedBy: verifiedBy,
                 createdBy: createdBy,
                 createdAt: createdAt,
@@ -29226,6 +32046,8 @@ class $$MeasurementsTableTableManager
                 Value<String> paramsJson = const Value.absent(),
                 Value<String> flag = const Value.absent(),
                 Value<String?> flagReason = const Value.absent(),
+                Value<String> status = const Value.absent(),
+                Value<String> submittedBy = const Value.absent(),
                 Value<String?> verifiedBy = const Value.absent(),
                 required String createdBy,
                 required DateTime createdAt,
@@ -29252,6 +32074,8 @@ class $$MeasurementsTableTableManager
                 paramsJson: paramsJson,
                 flag: flag,
                 flagReason: flagReason,
+                status: status,
+                submittedBy: submittedBy,
                 verifiedBy: verifiedBy,
                 createdBy: createdBy,
                 createdAt: createdAt,
@@ -29291,6 +32115,347 @@ typedef $$MeasurementsTableProcessedTableManager =
         BaseReferences<_$AppDatabase, $MeasurementsTable, Measurement>,
       ),
       Measurement,
+      PrefetchHooks Function()
+    >;
+typedef $$TreeCreditLedgerTableCreateCompanionBuilder =
+    TreeCreditLedgerCompanion Function({
+      required String id,
+      required String treeId,
+      Value<String?> societyId,
+      Value<String?> measurementId,
+      required double creditedCo2eKg,
+      required double cumulativeCo2eKg,
+      required String issuedBy,
+      Value<String> notes,
+      required DateTime issuedAt,
+      required DateTime createdAt,
+      Value<bool> synced,
+      Value<int> rowid,
+    });
+typedef $$TreeCreditLedgerTableUpdateCompanionBuilder =
+    TreeCreditLedgerCompanion Function({
+      Value<String> id,
+      Value<String> treeId,
+      Value<String?> societyId,
+      Value<String?> measurementId,
+      Value<double> creditedCo2eKg,
+      Value<double> cumulativeCo2eKg,
+      Value<String> issuedBy,
+      Value<String> notes,
+      Value<DateTime> issuedAt,
+      Value<DateTime> createdAt,
+      Value<bool> synced,
+      Value<int> rowid,
+    });
+
+class $$TreeCreditLedgerTableFilterComposer
+    extends Composer<_$AppDatabase, $TreeCreditLedgerTable> {
+  $$TreeCreditLedgerTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get treeId => $composableBuilder(
+    column: $table.treeId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get societyId => $composableBuilder(
+    column: $table.societyId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get measurementId => $composableBuilder(
+    column: $table.measurementId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get creditedCo2eKg => $composableBuilder(
+    column: $table.creditedCo2eKg,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<double> get cumulativeCo2eKg => $composableBuilder(
+    column: $table.cumulativeCo2eKg,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get issuedBy => $composableBuilder(
+    column: $table.issuedBy,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get notes => $composableBuilder(
+    column: $table.notes,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get issuedAt => $composableBuilder(
+    column: $table.issuedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get synced => $composableBuilder(
+    column: $table.synced,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$TreeCreditLedgerTableOrderingComposer
+    extends Composer<_$AppDatabase, $TreeCreditLedgerTable> {
+  $$TreeCreditLedgerTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get treeId => $composableBuilder(
+    column: $table.treeId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get societyId => $composableBuilder(
+    column: $table.societyId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get measurementId => $composableBuilder(
+    column: $table.measurementId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get creditedCo2eKg => $composableBuilder(
+    column: $table.creditedCo2eKg,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<double> get cumulativeCo2eKg => $composableBuilder(
+    column: $table.cumulativeCo2eKg,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get issuedBy => $composableBuilder(
+    column: $table.issuedBy,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get notes => $composableBuilder(
+    column: $table.notes,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get issuedAt => $composableBuilder(
+    column: $table.issuedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get synced => $composableBuilder(
+    column: $table.synced,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$TreeCreditLedgerTableAnnotationComposer
+    extends Composer<_$AppDatabase, $TreeCreditLedgerTable> {
+  $$TreeCreditLedgerTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get treeId =>
+      $composableBuilder(column: $table.treeId, builder: (column) => column);
+
+  GeneratedColumn<String> get societyId =>
+      $composableBuilder(column: $table.societyId, builder: (column) => column);
+
+  GeneratedColumn<String> get measurementId => $composableBuilder(
+    column: $table.measurementId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get creditedCo2eKg => $composableBuilder(
+    column: $table.creditedCo2eKg,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<double> get cumulativeCo2eKg => $composableBuilder(
+    column: $table.cumulativeCo2eKg,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get issuedBy =>
+      $composableBuilder(column: $table.issuedBy, builder: (column) => column);
+
+  GeneratedColumn<String> get notes =>
+      $composableBuilder(column: $table.notes, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get issuedAt =>
+      $composableBuilder(column: $table.issuedAt, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  GeneratedColumn<bool> get synced =>
+      $composableBuilder(column: $table.synced, builder: (column) => column);
+}
+
+class $$TreeCreditLedgerTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $TreeCreditLedgerTable,
+          TreeCreditLedgerData,
+          $$TreeCreditLedgerTableFilterComposer,
+          $$TreeCreditLedgerTableOrderingComposer,
+          $$TreeCreditLedgerTableAnnotationComposer,
+          $$TreeCreditLedgerTableCreateCompanionBuilder,
+          $$TreeCreditLedgerTableUpdateCompanionBuilder,
+          (
+            TreeCreditLedgerData,
+            BaseReferences<
+              _$AppDatabase,
+              $TreeCreditLedgerTable,
+              TreeCreditLedgerData
+            >,
+          ),
+          TreeCreditLedgerData,
+          PrefetchHooks Function()
+        > {
+  $$TreeCreditLedgerTableTableManager(
+    _$AppDatabase db,
+    $TreeCreditLedgerTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$TreeCreditLedgerTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$TreeCreditLedgerTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$TreeCreditLedgerTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> treeId = const Value.absent(),
+                Value<String?> societyId = const Value.absent(),
+                Value<String?> measurementId = const Value.absent(),
+                Value<double> creditedCo2eKg = const Value.absent(),
+                Value<double> cumulativeCo2eKg = const Value.absent(),
+                Value<String> issuedBy = const Value.absent(),
+                Value<String> notes = const Value.absent(),
+                Value<DateTime> issuedAt = const Value.absent(),
+                Value<DateTime> createdAt = const Value.absent(),
+                Value<bool> synced = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => TreeCreditLedgerCompanion(
+                id: id,
+                treeId: treeId,
+                societyId: societyId,
+                measurementId: measurementId,
+                creditedCo2eKg: creditedCo2eKg,
+                cumulativeCo2eKg: cumulativeCo2eKg,
+                issuedBy: issuedBy,
+                notes: notes,
+                issuedAt: issuedAt,
+                createdAt: createdAt,
+                synced: synced,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required String treeId,
+                Value<String?> societyId = const Value.absent(),
+                Value<String?> measurementId = const Value.absent(),
+                required double creditedCo2eKg,
+                required double cumulativeCo2eKg,
+                required String issuedBy,
+                Value<String> notes = const Value.absent(),
+                required DateTime issuedAt,
+                required DateTime createdAt,
+                Value<bool> synced = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => TreeCreditLedgerCompanion.insert(
+                id: id,
+                treeId: treeId,
+                societyId: societyId,
+                measurementId: measurementId,
+                creditedCo2eKg: creditedCo2eKg,
+                cumulativeCo2eKg: cumulativeCo2eKg,
+                issuedBy: issuedBy,
+                notes: notes,
+                issuedAt: issuedAt,
+                createdAt: createdAt,
+                synced: synced,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$TreeCreditLedgerTable, TreeCreditLedgerData>(
+                    table,
+                  ),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $TreeCreditLedgerTable,
+                    TreeCreditLedgerData
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$TreeCreditLedgerTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $TreeCreditLedgerTable,
+      TreeCreditLedgerData,
+      $$TreeCreditLedgerTableFilterComposer,
+      $$TreeCreditLedgerTableOrderingComposer,
+      $$TreeCreditLedgerTableAnnotationComposer,
+      $$TreeCreditLedgerTableCreateCompanionBuilder,
+      $$TreeCreditLedgerTableUpdateCompanionBuilder,
+      (
+        TreeCreditLedgerData,
+        BaseReferences<
+          _$AppDatabase,
+          $TreeCreditLedgerTable,
+          TreeCreditLedgerData
+        >,
+      ),
+      TreeCreditLedgerData,
       PrefetchHooks Function()
     >;
 typedef $$CarbonCalculationsTableCreateCompanionBuilder =
@@ -29652,6 +32817,8 @@ typedef $$PlantationCampaignsTableCreateCompanionBuilder =
       Value<String?> areaId,
       required String title,
       Value<String> description,
+      Value<String?> photoUrl,
+      Value<String> locationText,
       Value<int> targetTrees,
       Value<int> plantedTrees,
       required DateTime startDate,
@@ -29670,6 +32837,8 @@ typedef $$PlantationCampaignsTableUpdateCompanionBuilder =
       Value<String?> areaId,
       Value<String> title,
       Value<String> description,
+      Value<String?> photoUrl,
+      Value<String> locationText,
       Value<int> targetTrees,
       Value<int> plantedTrees,
       Value<DateTime> startDate,
@@ -29713,6 +32882,16 @@ class $$PlantationCampaignsTableFilterComposer
 
   ColumnFilters<String> get description => $composableBuilder(
     column: $table.description,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get photoUrl => $composableBuilder(
+    column: $table.photoUrl,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get locationText => $composableBuilder(
+    column: $table.locationText,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -29796,6 +32975,16 @@ class $$PlantationCampaignsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get photoUrl => $composableBuilder(
+    column: $table.photoUrl,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get locationText => $composableBuilder(
+    column: $table.locationText,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<int> get targetTrees => $composableBuilder(
     column: $table.targetTrees,
     builder: (column) => ColumnOrderings(column),
@@ -29865,6 +33054,14 @@ class $$PlantationCampaignsTableAnnotationComposer
 
   GeneratedColumn<String> get description => $composableBuilder(
     column: $table.description,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get photoUrl =>
+      $composableBuilder(column: $table.photoUrl, builder: (column) => column);
+
+  GeneratedColumn<String> get locationText => $composableBuilder(
+    column: $table.locationText,
     builder: (column) => column,
   );
 
@@ -29948,6 +33145,8 @@ class $$PlantationCampaignsTableTableManager
                 Value<String?> areaId = const Value.absent(),
                 Value<String> title = const Value.absent(),
                 Value<String> description = const Value.absent(),
+                Value<String?> photoUrl = const Value.absent(),
+                Value<String> locationText = const Value.absent(),
                 Value<int> targetTrees = const Value.absent(),
                 Value<int> plantedTrees = const Value.absent(),
                 Value<DateTime> startDate = const Value.absent(),
@@ -29964,6 +33163,8 @@ class $$PlantationCampaignsTableTableManager
                 areaId: areaId,
                 title: title,
                 description: description,
+                photoUrl: photoUrl,
+                locationText: locationText,
                 targetTrees: targetTrees,
                 plantedTrees: plantedTrees,
                 startDate: startDate,
@@ -29982,6 +33183,8 @@ class $$PlantationCampaignsTableTableManager
                 Value<String?> areaId = const Value.absent(),
                 required String title,
                 Value<String> description = const Value.absent(),
+                Value<String?> photoUrl = const Value.absent(),
+                Value<String> locationText = const Value.absent(),
                 Value<int> targetTrees = const Value.absent(),
                 Value<int> plantedTrees = const Value.absent(),
                 required DateTime startDate,
@@ -29998,6 +33201,8 @@ class $$PlantationCampaignsTableTableManager
                 areaId: areaId,
                 title: title,
                 description: description,
+                photoUrl: photoUrl,
+                locationText: locationText,
                 targetTrees: targetTrees,
                 plantedTrees: plantedTrees,
                 startDate: startDate,
@@ -36400,10 +39605,14 @@ class $AppDatabaseManager {
       $$TreesTableTableManager(_db, _db.trees);
   $$TreeRequestsTableTableManager get treeRequests =>
       $$TreeRequestsTableTableManager(_db, _db.treeRequests);
+  $$TreeReverificationsTableTableManager get treeReverifications =>
+      $$TreeReverificationsTableTableManager(_db, _db.treeReverifications);
   $$TreeInspectionsTableTableManager get treeInspections =>
       $$TreeInspectionsTableTableManager(_db, _db.treeInspections);
   $$MeasurementsTableTableManager get measurements =>
       $$MeasurementsTableTableManager(_db, _db.measurements);
+  $$TreeCreditLedgerTableTableManager get treeCreditLedger =>
+      $$TreeCreditLedgerTableTableManager(_db, _db.treeCreditLedger);
   $$CarbonCalculationsTableTableManager get carbonCalculations =>
       $$CarbonCalculationsTableTableManager(_db, _db.carbonCalculations);
   $$PlantationCampaignsTableTableManager get plantationCampaigns =>

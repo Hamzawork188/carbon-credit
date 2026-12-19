@@ -32,30 +32,31 @@ class AuthorizationService {
   static bool canApproveHouse(UserRole role) =>
       role == UserRole.societyAdmin || role == UserRole.superAdmin;
 
-  static bool canVerifyTrees(UserRole role) =>
+  /// Officers and administrators can soft-remove trees in their authorized
+  /// society; the database RPC enforces the same scope.
+  static bool canDeleteTree(UserRole role) =>
       role == UserRole.environmentalOfficer ||
       role == UserRole.societyAdmin ||
       role == UserRole.superAdmin;
 
-  /// Residents must submit a tree request; they cannot insert verified inventory trees directly.
-  static bool canAddInventoryTreeDirectly(UserRole role) =>
-      role == UserRole.environmentalOfficer ||
-      role == UserRole.societyAdmin ||
-      role == UserRole.superAdmin;
+  /// Only Environmental Officers verify trees, tree requests, and measurements.
+  static bool canVerifyTrees(UserRole role) =>
+      role == UserRole.environmentalOfficer;
+
+  /// All private trees must be submitted as requests from inside an approved house
+  /// and verified by an Environmental Officer. Nobody bypasses verification.
+  static bool canAddInventoryTreeDirectly(UserRole role) => false;
 
   static bool canRecordOfficialMeasurement(UserRole role) =>
-      role == UserRole.environmentalOfficer ||
-      role == UserRole.societyAdmin ||
-      role == UserRole.superAdmin;
+      role == UserRole.environmentalOfficer;
 
+  /// Only the resident/commercial owner may edit & resubmit unverified/rejected trees.
+  /// Officers, admins, buyers, and pool admins cannot edit or resubmit submissions.
   static bool canEditTree(UserRole role, {required bool isVerified}) {
-    if (role == UserRole.poolAdmin || role == UserRole.carbonCreditBuyer) {
+    if (!role.isResidentLike) {
       return false;
     }
-    if (role.isResidentLike) {
-      return !isVerified;
-    }
-    return true;
+    return !isVerified;
   }
 
   static bool canSubmitHouseApplication(UserRole role) =>
@@ -63,28 +64,27 @@ class AuthorizationService {
       role == UserRole.societyAdmin ||
       role == UserRole.superAdmin;
 
-  static bool canSubmitTreeRequest(UserRole role) =>
-      role.isResidentLike ||
-      role == UserRole.environmentalOfficer ||
-      role == UserRole.societyAdmin ||
-      role == UserRole.superAdmin;
+  /// Residents and commercial members submit tree requests from inside an approved house.
+  /// Officers cannot submit or resubmit tree requests.
+  static bool canSubmitTreeRequest(UserRole role) => role.isResidentLike;
 
   static bool canManageListings(UserRole role) =>
       role == UserRole.societyAdmin || role == UserRole.superAdmin;
 
+  static bool canVerifyBuyerPayment(UserRole role) =>
+      role == UserRole.societyAdmin || role == UserRole.superAdmin;
+
+  static bool canManageUsers(UserRole role) => role == UserRole.superAdmin;
+
   static bool canRecordOfficialVerification(UserRole role) =>
       role == UserRole.superAdmin;
 
-  static bool canPurchaseCredits(
-    UserRole role, {
-    required bool buyerVerified,
-  }) {
+  static bool canPurchaseCredits(UserRole role, {required bool buyerVerified}) {
     // Super Admin never buys credits: separation of duties.
     return role == UserRole.carbonCreditBuyer && buyerVerified;
   }
 
-  static bool canViewHouse(UserRole role) =>
-      role != UserRole.carbonCreditBuyer;
+  static bool canViewHouse(UserRole role) => role != UserRole.carbonCreditBuyer;
 
   /// Route-level guard used by GoRouter. Returns true if [role] may open [location].
   static bool canAccessRoute(UserRole role, String location) {
@@ -107,15 +107,19 @@ class AuthorizationService {
       if (location.contains('/add-tree')) {
         return canSubmitTreeRequest(role);
       }
-      if (location.contains('/edit-tree/')) {
-        return role != UserRole.poolAdmin && role != UserRole.carbonCreditBuyer;
+      if (location.contains('/edit-tree/') ||
+          location.contains('/edit-request/')) {
+        return role.isResidentLike;
       }
       return true;
     }
     if (location.startsWith('/tree/')) {
       if (!canViewHouse(role)) return false;
       if (location.endsWith('/measure')) {
-        return canRecordOfficialMeasurement(role);
+        // Residents/commercial members may submit a reading for their own tree
+        // (it stays pending until an officer approves it). Officers/admins
+        // record self-verified readings.
+        return canRecordOfficialMeasurement(role) || role.isResidentLike;
       }
       return true;
     }
